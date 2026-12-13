@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowUpDown,
+  CalendarClock,
   CheckCircle2,
   Clock,
   DollarSign,
@@ -14,6 +15,7 @@ import {
   Search,
   Trash2,
   Users,
+  X,
 } from "lucide-react";
 import { CLIENT_STATUS_OPTIONS, ClientRecord, ClientStatus } from "../types";
 import {
@@ -31,6 +33,8 @@ import {
   getDemoAppBadgeClasses,
   getPaymentStatusClasses,
   getStatusSelectClasses,
+  getTodayIso,
+  getTomorrowIso,
 } from "../utils";
 import { PdfPreviewModal } from "./PdfPreviewModal";
 import { EditClientDrawer } from "./EditClientDrawer";
@@ -46,6 +50,7 @@ interface MasterTablePageProps {
 
 type QuickFilter =
   | "All"
+  | "Scheduled"
   | "Awaiting Reply"
   | "Needs Follow-Up (3d+)"
   | "Accepted"
@@ -56,12 +61,14 @@ type SortKey =
   | "company_name"
   | "demo_app_sent"
   | "date_sent"
+  | "scheduled_email_date"
   | "days_without_reply"
   | "status"
   | "deal_value_usd";
 
 const QUICK_FILTERS: QuickFilter[] = [
   "All",
+  "Scheduled",
   "Awaiting Reply",
   "Needs Follow-Up (3d+)",
   "Accepted",
@@ -85,6 +92,7 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
   const [previewClientId, setPreviewClientId] = useState<number | null>(null);
   const [editingClient, setEditingClient] = useState<ClientRecord | null>(null);
   const [uploadingClientId, setUploadingClientId] = useState<number | null>(null);
+  const [schedulingClientId, setSchedulingClientId] = useState<number | null>(null);
 
   const uploadTargetIdRef = useRef<number | null>(null);
   const tableFileInputRef = useRef<HTMLInputElement>(null);
@@ -111,6 +119,7 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
     const filtered = clients.filter((client) => {
       const days = getDaysWithoutReply(client.date_sent, client.status);
 
+      if (activeFilter === "Scheduled" && !client.scheduled_email_date) return false;
       if (activeFilter === "Awaiting Reply" && days === null) return false;
       if (activeFilter === "Needs Follow-Up (3d+)" && (days === null || days < 3))
         return false;
@@ -140,6 +149,14 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
           return a.demo_app_sent.localeCompare(b.demo_app_sent) * dir;
         case "date_sent":
           return a.date_sent.localeCompare(b.date_sent) * dir;
+        case "scheduled_email_date": {
+          const sa = a.scheduled_email_date || "";
+          const sb = b.scheduled_email_date || "";
+          if (!sa && !sb) return 0;
+          if (!sa) return 1;
+          if (!sb) return -1;
+          return sa.localeCompare(sb) * dir;
+        }
         case "status":
           return a.status.localeCompare(b.status) * dir;
         case "days_without_reply": {
@@ -167,6 +184,30 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : "Failed to update status.",
+        "error"
+      );
+    }
+  };
+
+  const handleInlineScheduleChange = async (
+    client: ClientRecord,
+    newDate: string | null
+  ) => {
+    try {
+      const updated = await updateClient(client.id, {
+        scheduled_email_date: newDate,
+      });
+      onClientUpdated(updated);
+      setSchedulingClientId(null);
+      onNotify(
+        newDate
+          ? `${client.company_name} email scheduled for ${formatShortDate(newDate)}`
+          : `Cleared scheduled date for ${client.company_name}`,
+        "success"
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Failed to update scheduled date.",
         "error"
       );
     }
@@ -218,6 +259,7 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
   const filterCounts = useMemo(() => {
     const counts: Record<QuickFilter, number> = {
       All: clients.length,
+      Scheduled: clients.filter((c) => Boolean(c.scheduled_email_date)).length,
       "Awaiting Reply": kpis.awaitingReply,
       "Needs Follow-Up (3d+)": kpis.overdueFollowups,
       Accepted: kpis.acceptedDeals,
@@ -384,7 +426,7 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
 
         {/* Full-width Crisp Table */}
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1060px] border-collapse text-left">
+          <table className="w-full min-w-[1180px] border-collapse text-left">
             <thead>
               <tr className="border-b border-slate-100 bg-slate-50/60 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 <th className="py-3 pl-5 pr-3">
@@ -414,6 +456,16 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
                     className="inline-flex items-center gap-1 hover:text-slate-800"
                   >
                     Date Logged
+                    <ArrowUpDown className="h-3 w-3" />
+                  </button>
+                </th>
+                <th className="px-3 py-3">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort("scheduled_email_date")}
+                    className="inline-flex items-center gap-1 hover:text-slate-800"
+                  >
+                    Email Scheduled
                     <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
@@ -454,13 +506,13 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
             <tbody className="divide-y divide-slate-100 text-sm">
               {isLoading ? (
                 <tr>
-                  <td colSpan={8} className="py-16 text-center text-sm text-slate-400">
+                  <td colSpan={9} className="py-16 text-center text-sm text-slate-400">
                     Loading your clients...
                   </td>
                 </tr>
               ) : filteredAndSorted.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-16 text-center">
+                  <td colSpan={9} className="py-16 text-center">
                     <p className="text-sm font-medium text-slate-700">
                       {clients.length === 0
                         ? "No clients logged yet"
@@ -537,6 +589,79 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
                       {/* Date Logged */}
                       <td className="whitespace-nowrap px-3 py-3.5 align-top text-xs text-slate-600">
                         {formatShortDate(client.date_sent)}
+                      </td>
+
+                      {/* Email Scheduled Date */}
+                      <td className="whitespace-nowrap px-3 py-3.5 align-top">
+                        {schedulingClientId === client.id ? (
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="date"
+                              autoFocus
+                              defaultValue={client.scheduled_email_date || getTomorrowIso()}
+                              onChange={(e) => {
+                                if (e.target.value) {
+                                  handleInlineScheduleChange(client, e.target.value);
+                                }
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape") setSchedulingClientId(null);
+                              }}
+                              className="rounded-lg border border-blue-400 bg-white px-2 py-1 text-xs text-slate-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setSchedulingClientId(null)}
+                              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                              title="Cancel"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ) : client.scheduled_email_date ? (
+                          (() => {
+                            const todayIso = getTodayIso();
+                            const isToday = client.scheduled_email_date === todayIso;
+                            const isPast = client.scheduled_email_date < todayIso;
+                            const badgeStyle = isToday
+                              ? "bg-blue-50 text-blue-700 ring-blue-600/20"
+                              : isPast
+                              ? "bg-amber-50 text-amber-800 ring-amber-600/20"
+                              : "bg-violet-50 text-violet-700 ring-violet-600/20";
+                            return (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setSchedulingClientId(client.id)}
+                                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset transition hover:opacity-80 ${badgeStyle}`}
+                                  title="Click to change scheduled date"
+                                >
+                                  <CalendarClock className="h-3 w-3" />
+                                  {isToday
+                                    ? `Today · ${formatShortDate(client.scheduled_email_date)}`
+                                    : formatShortDate(client.scheduled_email_date)}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleInlineScheduleChange(client, null)}
+                                  className="rounded-full p-0.5 text-slate-300 transition hover:bg-slate-100 hover:text-slate-600"
+                                  title="Clear scheduled date"
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              </div>
+                            );
+                          })()
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setSchedulingClientId(client.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-200 px-2 py-1 text-xs font-medium text-slate-400 transition hover:border-blue-300 hover:bg-blue-50/50 hover:text-blue-600"
+                          >
+                            <CalendarClock className="h-3 w-3" />
+                            Schedule
+                          </button>
+                        )}
                       </td>
 
                       {/* Days Without Reply */}

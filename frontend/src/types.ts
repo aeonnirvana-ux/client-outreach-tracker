@@ -47,6 +47,7 @@ export interface ClientRecord {
   pdf_filename: string | null;
   pdf_original_name: string | null;
   pdf_uploaded_at: string | null;
+  scheduled_email_date: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -64,6 +65,7 @@ export interface ClientCreatePayload {
   payment_split: string;
   monthly_retainer_usd: number | null;
   payment_status: PaymentStatus;
+  scheduled_email_date: string | null;
 }
 
 export type ClientUpdatePayload = Partial<ClientCreatePayload>;

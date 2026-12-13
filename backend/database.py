@@ -44,11 +44,19 @@ def init_db() -> None:
                 pdf_filename TEXT,
                 pdf_original_name TEXT,
                 pdf_uploaded_at TEXT,
+                scheduled_email_date TEXT,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
             """
         )
+        # Safe non-destructive migration for existing SQLite databases
+        existing_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(clients)").fetchall()
+        }
+        if "scheduled_email_date" not in existing_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN scheduled_email_date TEXT")
         conn.commit()
 
 

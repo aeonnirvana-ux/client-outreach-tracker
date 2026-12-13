@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   Briefcase,
+  CalendarClock,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -18,7 +19,7 @@ import {
   PaymentStatus,
 } from "../types";
 import { createClient, uploadClientPdf } from "../api";
-import { getTodayIso } from "../utils";
+import { getTodayIso, getTomorrowIso } from "../utils";
 import { PdfDropzone } from "./PdfDropzone";
 
 interface LogClientPageProps {
@@ -47,6 +48,8 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
   const [demoAppSent, setDemoAppSent] = useState<DemoAppOption>("Northstar-HR");
   const [dateSent, setDateSent] = useState<string>(getTodayIso());
   const [status, setStatus] = useState<ClientStatus>("Sent");
+  const [emailScheduled, setEmailScheduled] = useState(false);
+  const [scheduledEmailDate, setScheduledEmailDate] = useState<string>(getTomorrowIso());
   const [notes, setNotes] = useState("");
 
   // Deal & Payment Details
@@ -75,6 +78,8 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
     setDemoAppSent("Northstar-HR");
     setDateSent(getTodayIso());
     setStatus("Sent");
+    setEmailScheduled(false);
+    setScheduledEmailDate(getTomorrowIso());
     setNotes("");
     setPlanScope("");
     setDealValueUsd("");
@@ -109,6 +114,7 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
           ? Number(monthlyRetainerUsd)
           : null,
         payment_status: paymentStatus,
+        scheduled_email_date: emailScheduled && scheduledEmailDate ? scheduledEmailDate : null,
       };
 
       let created = await createClient(payload);
@@ -260,6 +266,53 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
                   </option>
                 ))}
               </select>
+            </div>
+          </div>
+
+          {/* Email Scheduled Toggle + Date */}
+          <div className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label
+                htmlFor="email-scheduled-toggle"
+                className="flex cursor-pointer items-center gap-2.5"
+              >
+                <input
+                  id="email-scheduled-toggle"
+                  type="checkbox"
+                  checked={emailScheduled}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setEmailScheduled(checked);
+                    if (checked && !scheduledEmailDate) {
+                      setScheduledEmailDate(getTomorrowIso());
+                    }
+                  }}
+                  className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                />
+                <span className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-800">
+                  <CalendarClock className="h-4 w-4 text-blue-600" />
+                  Email is scheduled
+                </span>
+              </label>
+
+              {emailScheduled && (
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor="scheduled-email-date"
+                    className="text-xs font-medium text-slate-500"
+                  >
+                    Scheduled for:
+                  </label>
+                  <input
+                    id="scheduled-email-date"
+                    type="date"
+                    required={emailScheduled}
+                    value={scheduledEmailDate}
+                    onChange={(e) => setScheduledEmailDate(e.target.value)}
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-900 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-4 focus:ring-blue-500/10"
+                  />
+                </div>
+              )}
             </div>
           </div>
 

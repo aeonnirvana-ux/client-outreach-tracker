@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 DemoAppOption = Literal[
     "Northstar-HR",
@@ -43,6 +43,14 @@ class ClientCreate(BaseModel):
     payment_split: str = Field(default="", max_length=200)
     monthly_retainer_usd: Optional[float] = Field(default=None, ge=0)
     payment_status: PaymentStatus = "Unpaid"
+    scheduled_email_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+    @field_validator("scheduled_email_date", mode="before")
+    @classmethod
+    def _empty_to_none(cls, v: object) -> object:
+        if v == "":
+            return None
+        return v
 
 
 class ClientUpdate(BaseModel):
@@ -58,6 +66,14 @@ class ClientUpdate(BaseModel):
     payment_split: Optional[str] = Field(default=None, max_length=200)
     monthly_retainer_usd: Optional[float] = Field(default=None, ge=0)
     payment_status: Optional[PaymentStatus] = None
+    scheduled_email_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+    @field_validator("scheduled_email_date", mode="before")
+    @classmethod
+    def _empty_to_none(cls, v: object) -> object:
+        if v == "":
+            return None
+        return v
 
 
 class ClientOut(BaseModel):
@@ -77,5 +93,6 @@ class ClientOut(BaseModel):
     pdf_filename: Optional[str]
     pdf_original_name: Optional[str]
     pdf_uploaded_at: Optional[str]
+    scheduled_email_date: Optional[str] = None
     created_at: str
     updated_at: str

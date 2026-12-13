@@ -107,8 +107,8 @@ def create_client(payload: ClientCreate) -> dict[str, Any]:
                 client_name, client_email, company_name, demo_app_sent,
                 date_sent, status, notes, plan_scope, deal_value_usd,
                 payment_split, monthly_retainer_usd, payment_status,
-                created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                scheduled_email_date, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 payload.client_name.strip(),
@@ -123,6 +123,7 @@ def create_client(payload: ClientCreate) -> dict[str, Any]:
                 payload.payment_split.strip(),
                 payload.monthly_retainer_usd,
                 payload.payment_status,
+                payload.scheduled_email_date,
                 now,
                 now,
             ),
@@ -269,6 +270,7 @@ def export_clients_csv() -> StreamingResponse:
             "Client Email",
             "Demo App Sent",
             "Date Sent",
+            "Scheduled Email Date",
             "Days Without Reply",
             "Status",
             "Plan / Scope",
@@ -292,6 +294,7 @@ def export_clients_csv() -> StreamingResponse:
                 item["client_email"],
                 item["demo_app_sent"],
                 item["date_sent"],
+                item.get("scheduled_email_date") or "",
                 "" if days is None else days,
                 item["status"],
                 item["plan_scope"],

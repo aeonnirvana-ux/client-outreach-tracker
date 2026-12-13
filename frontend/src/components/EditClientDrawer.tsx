@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Save, X } from "lucide-react";
+import { CalendarClock, Save, X } from "lucide-react";
 import {
   CLIENT_STATUS_OPTIONS,
   ClientRecord,
@@ -10,6 +10,7 @@ import {
   PaymentStatus,
 } from "../types";
 import { deleteClientPdf, updateClient, uploadClientPdf } from "../api";
+import { getTomorrowIso } from "../utils";
 import { PdfDropzone } from "./PdfDropzone";
 
 interface EditClientDrawerProps {
@@ -31,6 +32,8 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
   const [demoAppSent, setDemoAppSent] = useState<DemoAppOption>("Northstar-HR");
   const [dateSent, setDateSent] = useState("");
   const [status, setStatus] = useState<ClientStatus>("Sent");
+  const [emailScheduled, setEmailScheduled] = useState(false);
+  const [scheduledEmailDate, setScheduledEmailDate] = useState("");
   const [notes, setNotes] = useState("");
   const [planScope, setPlanScope] = useState("");
   const [dealValueUsd, setDealValueUsd] = useState("");
@@ -49,6 +52,8 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
     setDemoAppSent(client.demo_app_sent);
     setDateSent(client.date_sent);
     setStatus(client.status);
+    setEmailScheduled(Boolean(client.scheduled_email_date));
+    setScheduledEmailDate(client.scheduled_email_date || getTomorrowIso());
     setNotes(client.notes);
     setPlanScope(client.plan_scope);
     setDealValueUsd(
@@ -98,6 +103,7 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
           ? Number(monthlyRetainerUsd)
           : null,
         payment_status: paymentStatus,
+        scheduled_email_date: emailScheduled && scheduledEmailDate ? scheduledEmailDate : null,
       });
 
       if (newPdfFile) {
@@ -226,6 +232,40 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
                   </option>
                 ))}
               </select>
+            </div>
+          </div>
+
+          {/* Email Scheduled Toggle + Date */}
+          <div className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={emailScheduled}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setEmailScheduled(checked);
+                    if (checked && !scheduledEmailDate) {
+                      setScheduledEmailDate(getTomorrowIso());
+                    }
+                  }}
+                  className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                />
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-800">
+                  <CalendarClock className="h-3.5 w-3.5 text-blue-600" />
+                  Email scheduled
+                </span>
+              </label>
+
+              {emailScheduled && (
+                <input
+                  type="date"
+                  required={emailScheduled}
+                  value={scheduledEmailDate}
+                  onChange={(e) => setScheduledEmailDate(e.target.value)}
+                  className="rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                />
+              )}
             </div>
           </div>
 
