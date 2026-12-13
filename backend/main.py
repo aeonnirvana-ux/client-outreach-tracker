@@ -14,7 +14,16 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from database import PDF_UPLOAD_DIR, PROJECT_ROOT, get_connection, init_db, row_to_dict
-from schemas import ClientCreate, ClientOut, ClientUpdate
+from schemas import (
+    BatchCreate,
+    BatchOut,
+    BatchUpdate,
+    BulkDeleteRequest,
+    BulkMoveRequest,
+    ClientCreate,
+    ClientOut,
+    ClientUpdate,
+)
 from sheets_export import build_styled_sheets_workbook
 
 app = FastAPI(title="Client Outreach & Deal Tracker", version="1.0.0")
@@ -76,11 +85,48 @@ def _compute_days_without_reply(date_sent: str, status: str) -> Optional[int]:
     return max(0, delta)
 
 
+CLIENT_SELECT_SQL = """
+    SELECT c.*, b.name AS batch_name
+    FROM clients c
+    LEFT JOIN batches b ON c.batch_id = b.id
+"""
+
+
+def _get_default_batch_id(conn) -> int:
+    row = conn.execute("SELECT id FROM batches ORDER BY id ASC LIMIT 1").fetchone()
+    if row is not None:
+        return int(row["id"])
+    cur = conn.execute(
+        "INSERT INTO batches (name, created_at) VALUES (?, ?)",
+        ("Batch 1", _utc_now_iso()),
+    )
+    return int(cur.lastrowid)
+
+
 def _get_client_or_404(client_id: int) -> dict[str, Any]:
     with get_connection() as conn:
-        row = conn.execute("SELECT * FROM clients WHERE id = ?", (client_id,)).fetchone()
+        row = conn.execute(
+            f"{CLIENT_SELECT_SQL} WHERE c.id = ?", (client_id,)
+        ).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="Client not found")
+    return row_to_dict(row)
+
+
+def _get_batch_or_404(batch_id: int) -> dict[str, Any]:
+    with get_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT b.*, COUNT(c.id) AS client_count
+            FROM batches b
+            LEFT JOIN clients c ON c.batch_id = b.id
+            WHERE b.id = ?
+            GROUP BY b.id
+            """,
+            (batch_id,),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Batch not found")
     return row_to_dict(row)
 
 
@@ -89,11 +135,94 @@ def health_check() -> dict[str, str]:
     return {"status": "ok"}
 
 
+# ── Batches API ──────────────────────────────────────────────────────────────
+
+@app.get("/api/batches", response_model=List[BatchOut])
+def list_batches() -> List[dict[str, Any]]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT b.*, COUNT(c.id) AS client_count
+            FROM batches b
+            LEFT JOIN clients c ON c.batch_id = b.id
+            GROUP BY b.id
+            ORDER BY b.id ASC
+            """
+        ).fetchall()
+    return [row_to_dict(r) for r in rows]
+
+
+@app.post("/api/batches", response_model=BatchOut, status_code=201)
+def create_batch(payload: BatchCreate) -> dict[str, Any]:
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Batch name cannot be empty.")
+    now = _utc_now_iso()
+    with get_connection() as conn:
+        existing = conn.execute(
+            "SELECT id FROM batches WHERE LOWER(name) = LOWER(?)", (name,)
+        ).fetchone()
+        if existing is not None:
+            raise HTTPException(
+                status_code=409, detail=f'A batch named "{name}" already exists.'
+            )
+        cur = conn.execute(
+            "INSERT INTO batches (name, created_at) VALUES (?, ?)", (name, now)
+        )
+        batch_id = cur.lastrowid
+        conn.commit()
+    return _get_batch_or_404(int(batch_id))
+
+
+@app.patch("/api/batches/{batch_id}", response_model=BatchOut)
+def update_batch(batch_id: int, payload: BatchUpdate) -> dict[str, Any]:
+    _get_batch_or_404(batch_id)
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Batch name cannot be empty.")
+    with get_connection() as conn:
+        conflict = conn.execute(
+            "SELECT id FROM batches WHERE LOWER(name) = LOWER(?) AND id != ?",
+            (name, batch_id),
+        ).fetchone()
+        if conflict is not None:
+            raise HTTPException(
+                status_code=409, detail=f'A batch named "{name}" already exists.'
+            )
+        conn.execute("UPDATE batches SET name = ? WHERE id = ?", (name, batch_id))
+        conn.commit()
+    return _get_batch_or_404(batch_id)
+
+
+@app.delete("/api/batches/{batch_id}", status_code=204, response_class=Response)
+def delete_batch(batch_id: int) -> Response:
+    _get_batch_or_404(batch_id)
+    with get_connection() as conn:
+        others = conn.execute(
+            "SELECT id FROM batches WHERE id != ? ORDER BY id ASC", (batch_id,)
+        ).fetchall()
+        if not others:
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot delete the only remaining batch. Create another batch first.",
+            )
+        fallback_id = int(others[0]["id"])
+        conn.execute(
+            "UPDATE clients SET batch_id = ?, updated_at = ? WHERE batch_id = ?",
+            (fallback_id, _utc_now_iso(), batch_id),
+        )
+        conn.execute("DELETE FROM batches WHERE id = ?", (batch_id,))
+        conn.commit()
+    return Response(status_code=204)
+
+
+# ── Clients API ──────────────────────────────────────────────────────────────
+
 @app.get("/api/clients", response_model=List[ClientOut])
 def list_clients() -> List[dict[str, Any]]:
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT * FROM clients ORDER BY date_sent DESC, id DESC"
+            f"{CLIENT_SELECT_SQL} ORDER BY c.date_sent DESC, c.id DESC"
         ).fetchall()
     return [row_to_dict(r) for r in rows]
 
@@ -102,14 +231,24 @@ def list_clients() -> List[dict[str, Any]]:
 def create_client(payload: ClientCreate) -> dict[str, Any]:
     now = _utc_now_iso()
     with get_connection() as conn:
+        target_batch_id = payload.batch_id
+        if target_batch_id is not None:
+            b = conn.execute(
+                "SELECT id FROM batches WHERE id = ?", (target_batch_id,)
+            ).fetchone()
+            if b is None:
+                raise HTTPException(status_code=400, detail="Selected batch not found.")
+        else:
+            target_batch_id = _get_default_batch_id(conn)
+
         cursor = conn.execute(
             """
             INSERT INTO clients (
                 client_name, client_email, company_name, demo_app_sent,
                 date_sent, status, notes, plan_scope, deal_value_usd,
                 payment_split, monthly_retainer_usd, payment_status,
-                scheduled_email_date, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                scheduled_email_date, batch_id, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 payload.client_name.strip(),
@@ -125,14 +264,53 @@ def create_client(payload: ClientCreate) -> dict[str, Any]:
                 payload.monthly_retainer_usd,
                 payload.payment_status,
                 payload.scheduled_email_date,
+                target_batch_id,
                 now,
                 now,
             ),
         )
         client_id = cursor.lastrowid
         conn.commit()
-        row = conn.execute("SELECT * FROM clients WHERE id = ?", (client_id,)).fetchone()
+        row = conn.execute(
+            f"{CLIENT_SELECT_SQL} WHERE c.id = ?", (client_id,)
+        ).fetchone()
     return row_to_dict(row)
+
+
+@app.post("/api/clients/bulk-move", response_model=List[ClientOut])
+def bulk_move_clients(payload: BulkMoveRequest) -> List[dict[str, Any]]:
+    _get_batch_or_404(payload.target_batch_id)
+    now = _utc_now_iso()
+    placeholders = ",".join("?" for _ in payload.client_ids)
+    with get_connection() as conn:
+        conn.execute(
+            f"UPDATE clients SET batch_id = ?, updated_at = ? WHERE id IN ({placeholders})",
+            [payload.target_batch_id, now, *payload.client_ids],
+        )
+        conn.commit()
+        rows = conn.execute(
+            f"{CLIENT_SELECT_SQL} WHERE c.id IN ({placeholders})",
+            payload.client_ids,
+        ).fetchall()
+    return [row_to_dict(r) for r in rows]
+
+
+@app.post("/api/clients/bulk-delete", status_code=204, response_class=Response)
+def bulk_delete_clients(payload: BulkDeleteRequest) -> Response:
+    placeholders = ",".join("?" for _ in payload.client_ids)
+    with get_connection() as conn:
+        rows = conn.execute(
+            f"SELECT pdf_filename FROM clients WHERE id IN ({placeholders})",
+            payload.client_ids,
+        ).fetchall()
+        for r in rows:
+            _delete_pdf_file(r["pdf_filename"])
+        conn.execute(
+            f"DELETE FROM clients WHERE id IN ({placeholders})",
+            payload.client_ids,
+        )
+        conn.commit()
+    return Response(status_code=204)
 
 
 @app.get("/api/clients/{client_id}", response_model=ClientOut)
@@ -158,7 +336,9 @@ def update_client(client_id: int, payload: ClientUpdate) -> dict[str, Any]:
     with get_connection() as conn:
         conn.execute(f"UPDATE clients SET {columns} WHERE id = ?", values)
         conn.commit()
-        row = conn.execute("SELECT * FROM clients WHERE id = ?", (client_id,)).fetchone()
+        row = conn.execute(
+            f"{CLIENT_SELECT_SQL} WHERE c.id = ?", (client_id,)
+        ).fetchone()
     return row_to_dict(row)
 
 
@@ -209,7 +389,9 @@ async def upload_client_pdf(client_id: int, file: UploadFile = File(...)) -> dic
             (stored_name, original_name, now, now, client_id),
         )
         conn.commit()
-        row = conn.execute("SELECT * FROM clients WHERE id = ?", (client_id,)).fetchone()
+        row = conn.execute(
+            f"{CLIENT_SELECT_SQL} WHERE c.id = ?", (client_id,)
+        ).fetchone()
     return row_to_dict(row)
 
 
@@ -248,7 +430,9 @@ def delete_client_pdf(client_id: int) -> dict[str, Any]:
             (now, client_id),
         )
         conn.commit()
-        row = conn.execute("SELECT * FROM clients WHERE id = ?", (client_id,)).fetchone()
+        row = conn.execute(
+            f"{CLIENT_SELECT_SQL} WHERE c.id = ?", (client_id,)
+        ).fetchone()
     return row_to_dict(row)
 
 
@@ -256,7 +440,7 @@ def delete_client_pdf(client_id: int) -> dict[str, Any]:
 def export_clients_csv() -> StreamingResponse:
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT * FROM clients ORDER BY date_sent DESC, id DESC"
+            f"{CLIENT_SELECT_SQL} ORDER BY c.date_sent DESC, c.id DESC"
         ).fetchall()
 
     buffer = io.StringIO()
@@ -266,6 +450,7 @@ def export_clients_csv() -> StreamingResponse:
     writer.writerow(
         [
             "ID",
+            "Batch",
             "Company Name",
             "Client Name",
             "Client Email",
@@ -290,6 +475,7 @@ def export_clients_csv() -> StreamingResponse:
         writer.writerow(
             [
                 item["id"],
+                item.get("batch_name") or "",
                 item["company_name"],
                 item["client_name"],
                 item["client_email"],

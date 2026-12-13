@@ -4,6 +4,7 @@ import {
   ArrowUpDown,
   CalendarClock,
   CheckCircle2,
+  CheckSquare,
   Clock,
   DollarSign,
   Download,
@@ -11,6 +12,9 @@ import {
   Eye,
   FileSpreadsheet,
   FileUp,
+  FolderPlus,
+  Layers,
+  MoreVertical,
   Pencil,
   Plus,
   RefreshCw,
@@ -19,8 +23,15 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { CLIENT_STATUS_OPTIONS, ClientRecord, ClientStatus } from "../types";
 import {
+  BatchRecord,
+  CLIENT_STATUS_OPTIONS,
+  ClientRecord,
+  ClientStatus,
+} from "../types";
+import {
+  bulkDeleteClients,
+  bulkMoveClients,
   deleteClient,
   getExportCsvUrl,
   getExportSheetsUrl,
@@ -41,12 +52,17 @@ import {
 } from "../utils";
 import { PdfPreviewModal } from "./PdfPreviewModal";
 import { EditClientDrawer } from "./EditClientDrawer";
+import { BulkActionBar } from "./BulkActionBar";
 
 interface MasterTablePageProps {
   clients: ClientRecord[];
+  batches: BatchRecord[];
   isLoading: boolean;
   onClientUpdated: (updated: ClientRecord) => void;
+  onClientsUpdatedMany: (updated: ClientRecord[]) => void;
   onClientDeleted: (id: number) => void;
+  onClientsDeletedMany: (ids: number[]) => void;
+  onOpenCreateBatch: () => void;
   onGoToLog: () => void;
   onNotify: (message: string, type?: "success" | "error") => void;
 }
@@ -81,9 +97,13 @@ const QUICK_FILTERS: QuickFilter[] = [
 
 export const MasterTablePage: React.FC<MasterTablePageProps> = ({
   clients,
+  batches,
   isLoading,
   onClientUpdated,
+  onClientsUpdatedMany,
   onClientDeleted,
+  onClientsDeletedMany,
+  onOpenCreateBatch,
   onGoToLog,
   onNotify,
 }) => {
@@ -97,6 +117,9 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
   const [uploadingClientId, setUploadingClientId] = useState<number | null>(null);
   const [schedulingClientId, setSchedulingClientId] = useState<number | null>(null);
   const [showSheetsModal, setShowSheetsModal] = useState(false);
+  const [showTabMenu, setShowTabMenu] = useState(false);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
 
   const uploadTargetIdRef = useRef<number | null>(null);
   const tableFileInputRef = useRef<HTMLInputElement>(null);
@@ -226,10 +249,73 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
     try {
       await deleteClient(client.id);
       onClientDeleted(client.id);
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(client.id);
+        return next;
+      });
       onNotify(`Deleted ${client.company_name}`, "success");
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : "Failed to delete client.",
+        "error"
+      );
+    }
+  };
+
+  const toggleRowSelected = (id: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleSelectAllVisible = () => {
+    setSelectionMode(true);
+    setSelectedIds(new Set(filteredAndSorted.map((c) => c.id)));
+    setShowTabMenu(false);
+  };
+
+  const handleClearSelection = () => {
+    setSelectedIds(new Set());
+    setSelectionMode(false);
+  };
+
+  const handleBulkMove = async (targetBatchId: number) => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    try {
+      const updated = await bulkMoveClients(ids, targetBatchId);
+      onClientsUpdatedMany(updated);
+      const targetName =
+        batches.find((b) => b.id === targetBatchId)?.name || "selected batch";
+      onNotify(`Moved ${ids.length} client${ids.length > 1 ? "s" : ""} to ${targetName}`, "success");
+      handleClearSelection();
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Failed to move clients.",
+        "error"
+      );
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    const confirmed = window.confirm(
+      `Delete ${ids.length} selected client${ids.length > 1 ? "s" : ""}? This also removes any attached PDFs.`
+    );
+    if (!confirmed) return;
+    try {
+      await bulkDeleteClients(ids);
+      onClientsDeletedMany(ids);
+      onNotify(`Deleted ${ids.length} client${ids.length > 1 ? "s" : ""}`, "success");
+      handleClearSelection();
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Failed to delete clients.",
         "error"
       );
     }
@@ -378,7 +464,15 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
               />
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenCreateBatch}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-sm transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+              >
+                <FolderPlus className="h-3.5 w-3.5" />
+                New Batch
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -411,6 +505,53 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
                 <Plus className="h-3.5 w-3.5" />
                 Log Client
               </button>
+
+              {/* Whole-tab 3 vertical dots menu */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShowTabMenu((prev) => !prev)}
+                  className="inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white p-2 text-slate-600 shadow-sm transition hover:bg-slate-50 hover:text-slate-900"
+                  title="Table options"
+                  aria-label="Table options"
+                >
+                  <MoreVertical className="h-4 w-4" />
+                </button>
+                {showTabMenu && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-20"
+                      onClick={() => setShowTabMenu(false)}
+                    />
+                    <div className="absolute right-0 top-10 z-30 w-52 overflow-hidden rounded-2xl border border-slate-200 bg-white py-1.5 shadow-xl">
+                      <button
+                        type="button"
+                        onClick={handleSelectAllVisible}
+                        disabled={filteredAndSorted.length === 0}
+                        className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-40"
+                      >
+                        <CheckSquare className="h-3.5 w-3.5 text-blue-600" />
+                        Select All Clients ({filteredAndSorted.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (selectionMode) {
+                            handleClearSelection();
+                          } else {
+                            setSelectionMode(true);
+                          }
+                          setShowTabMenu(false);
+                        }}
+                        className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+                      >
+                        <Layers className="h-3.5 w-3.5 text-slate-500" />
+                        {selectionMode ? "Exit Selection Mode" : "Select Multiple"}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
           </div>
 
@@ -450,7 +591,29 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
           <table className="w-full min-w-[1180px] border-collapse text-left">
             <thead>
               <tr className="border-b border-slate-100 bg-slate-50/60 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                <th className="py-3 pl-5 pr-3">
+                {selectionMode && (
+                  <th className="w-10 py-3 pl-5 pr-1">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all visible clients"
+                      checked={
+                        filteredAndSorted.length > 0 &&
+                        filteredAndSorted.every((c) => selectedIds.has(c.id))
+                      }
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedIds(
+                            new Set(filteredAndSorted.map((c) => c.id))
+                          );
+                        } else {
+                          setSelectedIds(new Set());
+                        }
+                      }}
+                      className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    />
+                  </th>
+                )}
+                <th className={`py-3 ${selectionMode ? "pl-2" : "pl-5"} pr-3`}>
                   <button
                     type="button"
                     onClick={() => toggleSort("company_name")}
@@ -527,13 +690,13 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
             <tbody className="divide-y divide-slate-100 text-sm">
               {isLoading ? (
                 <tr>
-                  <td colSpan={9} className="py-16 text-center text-sm text-slate-400">
+                  <td colSpan={selectionMode ? 10 : 9} className="py-16 text-center text-sm text-slate-400">
                     Loading your clients...
                   </td>
                 </tr>
               ) : filteredAndSorted.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-16 text-center">
+                  <td colSpan={selectionMode ? 10 : 9} className="py-16 text-center">
                     <p className="text-sm font-medium text-slate-700">
                       {clients.length === 0
                         ? "No clients logged yet"
@@ -568,12 +731,34 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
                   return (
                     <tr
                       key={client.id}
-                      className="group transition-colors hover:bg-slate-50/80"
+                      className={`group transition-colors ${
+                        selectedIds.has(client.id)
+                          ? "bg-blue-50/60"
+                          : "hover:bg-slate-50/80"
+                      }`}
                     >
+                      {selectionMode && (
+                        <td className="py-3.5 pl-5 pr-1 align-top">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${client.company_name}`}
+                            checked={selectedIds.has(client.id)}
+                            onChange={() => toggleRowSelected(client.id)}
+                            className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                          />
+                        </td>
+                      )}
                       {/* Company & Client */}
-                      <td className="py-3.5 pl-5 pr-3 align-top">
-                        <div className="font-semibold text-slate-900">
-                          {client.company_name}
+                      <td className={`py-3.5 ${selectionMode ? "pl-2" : "pl-5"} pr-3 align-top`}>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-slate-900">
+                            {client.company_name}
+                          </span>
+                          {client.batch_name && (
+                            <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                              {client.batch_name}
+                            </span>
+                          )}
                         </div>
                         <div className="mt-0.5 text-xs text-slate-600">
                           {client.client_name}
@@ -868,9 +1053,21 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
       {/* Quick Edit Drawer */}
       <EditClientDrawer
         client={editingClient}
+        batches={batches}
         onClose={() => setEditingClient(null)}
         onSaved={onClientUpdated}
         onNotify={onNotify}
+      />
+
+      {/* Floating Bottom Bulk Action Bar */}
+      <BulkActionBar
+        selectedCount={selectedIds.size}
+        totalCount={filteredAndSorted.length}
+        batches={batches}
+        onSelectAll={handleSelectAllVisible}
+        onClearSelection={handleClearSelection}
+        onMoveToBatch={handleBulkMove}
+        onDeleteSelected={handleBulkDelete}
       />
 
       {/* Google Sheets Guided Export Modal */}

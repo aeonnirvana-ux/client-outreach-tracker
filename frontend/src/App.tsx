@@ -1,21 +1,41 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, LayoutList, PlusCircle, XCircle } from "lucide-react";
-import { ClientRecord } from "./types";
-import { fetchClients } from "./api";
+import {
+  CheckCircle2,
+  Layers,
+  LayoutList,
+  PlusCircle,
+  XCircle,
+} from "lucide-react";
+import { BatchRecord, ClientRecord } from "./types";
+import { createBatch, fetchBatches, fetchClients } from "./api";
 import { LogClientPage } from "./components/LogClientPage";
 import { MasterTablePage } from "./components/MasterTablePage";
+import { BatchesPage } from "./components/BatchesPage";
+import { CreateBatchModal } from "./components/CreateBatchModal";
 
-type ActivePage = "log" | "table";
+type ActivePage = "log" | "table" | "batches";
 
 interface ToastState {
   message: string;
   type: "success" | "error";
 }
 
+const SELECTED_BATCH_STORAGE_KEY = "outreach_tracker_selected_batch_id";
+
 export const App: React.FC = () => {
   const [activePage, setActivePage] = useState<ActivePage>("table");
   const [clients, setClients] = useState<ClientRecord[]>([]);
+  const [batches, setBatches] = useState<BatchRecord[]>([]);
+  const [selectedBatchId, setSelectedBatchId] = useState<number | null>(() => {
+    try {
+      const saved = window.localStorage.getItem(SELECTED_BATCH_STORAGE_KEY);
+      return saved ? Number(saved) : null;
+    } catch {
+      return null;
+    }
+  });
   const [isLoading, setIsLoading] = useState(true);
+  const [showCreateBatchModal, setShowCreateBatchModal] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const notify = useCallback(
@@ -31,14 +51,42 @@ export const App: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const loadClients = useCallback(async () => {
+  const handleSelectBatch = useCallback((batchId: number) => {
+    setSelectedBatchId(batchId);
+    try {
+      window.localStorage.setItem(SELECTED_BATCH_STORAGE_KEY, String(batchId));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const loadAll = useCallback(async () => {
     setIsLoading(true);
     try {
-      const data = await fetchClients();
-      setClients(data);
+      const [clientsData, batchesData] = await Promise.all([
+        fetchClients(),
+        fetchBatches(),
+      ]);
+      setClients(clientsData);
+      setBatches(batchesData);
+      if (batchesData.length > 0) {
+        setSelectedBatchId((prev) => {
+          if (prev && batchesData.some((b) => b.id === prev)) return prev;
+          const fallbackId = batchesData[0].id;
+          try {
+            window.localStorage.setItem(
+              SELECTED_BATCH_STORAGE_KEY,
+              String(fallbackId)
+            );
+          } catch {
+            // ignore
+          }
+          return fallbackId;
+        });
+      }
     } catch (err) {
       notify(
-        err instanceof Error ? err.message : "Could not load clients.",
+        err instanceof Error ? err.message : "Could not load tracker data.",
         "error"
       );
     } finally {
@@ -46,29 +94,73 @@ export const App: React.FC = () => {
     }
   }, [notify]);
 
+  const refreshBatchesAndClients = useCallback(async () => {
+    try {
+      const [clientsData, batchesData] = await Promise.all([
+        fetchClients(),
+        fetchBatches(),
+      ]);
+      setClients(clientsData);
+      setBatches(batchesData);
+    } catch {
+      // ignore background refresh error
+    }
+  }, []);
+
   useEffect(() => {
-    loadClients();
-  }, [loadClients]);
+    loadAll();
+  }, [loadAll]);
+
+  const handleCreateBatch = async (name: string) => {
+    try {
+      const created = await createBatch(name);
+      setBatches((prev) => [...prev, created]);
+      // Auto-select the newly created batch so the user can log straight into it
+      handleSelectBatch(created.id);
+      notify(`Created "${created.name}"`, "success");
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : "Failed to create batch.",
+        "error"
+      );
+      throw err;
+    }
+  };
 
   const handleClientCreated = (created: ClientRecord) => {
     setClients((prev) => [created, ...prev]);
+    refreshBatchesAndClients();
   };
 
   const handleClientUpdated = (updated: ClientRecord) => {
     setClients((prev) =>
       prev.map((item) => (item.id === updated.id ? updated : item))
     );
+    refreshBatchesAndClients();
+  };
+
+  const handleClientsUpdatedMany = (updatedList: ClientRecord[]) => {
+    const byId = new Map(updatedList.map((u) => [u.id, u]));
+    setClients((prev) => prev.map((item) => byId.get(item.id) ?? item));
+    refreshBatchesAndClients();
   };
 
   const handleClientDeleted = (id: number) => {
     setClients((prev) => prev.filter((item) => item.id !== id));
+    refreshBatchesAndClients();
+  };
+
+  const handleClientsDeletedMany = (ids: number[]) => {
+    const idSet = new Set(ids);
+    setClients((prev) => prev.filter((item) => !idSet.has(item.id)));
+    refreshBatchesAndClients();
   };
 
   return (
     <div className="min-h-screen bg-[#F5F5F7] text-slate-900">
       {/* Apple-minimal Glassmorphic Top Navigation */}
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/85 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-900 text-xs font-bold tracking-tight text-white shadow-sm">
               OT
@@ -78,12 +170,12 @@ export const App: React.FC = () => {
                 Outreach & Deal Tracker
               </span>
               <span className="hidden text-[11px] text-slate-400 sm:block">
-                Local-first · SQLite
+                Python FastAPI · SQLite
               </span>
             </div>
           </div>
 
-          {/* 2-Page Segmented Control */}
+          {/* 3-Tab Segmented Control */}
           <nav
             aria-label="Primary pages"
             className="inline-flex rounded-2xl bg-slate-100 p-1 ring-1 ring-inset ring-slate-200/70"
@@ -91,7 +183,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setActivePage("log")}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-medium transition-all ${
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium transition-all sm:px-4 ${
                 activePage === "log"
                   ? "bg-white text-slate-900 shadow-sm"
                   : "text-slate-600 hover:text-slate-900"
@@ -103,7 +195,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setActivePage("table")}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-medium transition-all ${
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium transition-all sm:px-4 ${
                 activePage === "table"
                   ? "bg-white text-slate-900 shadow-sm"
                   : "text-slate-600 hover:text-slate-900"
@@ -115,6 +207,21 @@ export const App: React.FC = () => {
                 {clients.length}
               </span>
             </button>
+            <button
+              type="button"
+              onClick={() => setActivePage("batches")}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium transition-all sm:px-4 ${
+                activePage === "batches"
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              Batches
+              <span className="ml-0.5 rounded-full bg-slate-200/80 px-1.5 py-0.2 text-[10px] font-semibold text-slate-600">
+                {batches.length}
+              </span>
+            </button>
           </nav>
         </div>
       </header>
@@ -123,21 +230,53 @@ export const App: React.FC = () => {
       <main className="mx-auto max-w-[1440px] px-4 py-7 sm:px-6 lg:px-8">
         {activePage === "log" ? (
           <LogClientPage
+            batches={batches}
+            selectedBatchId={selectedBatchId}
+            onSelectBatch={handleSelectBatch}
+            onOpenCreateBatch={() => setShowCreateBatchModal(true)}
             onClientCreated={handleClientCreated}
             onGoToTable={() => setActivePage("table")}
             onNotify={notify}
           />
-        ) : (
+        ) : activePage === "table" ? (
           <MasterTablePage
             clients={clients}
+            batches={batches}
             isLoading={isLoading}
             onClientUpdated={handleClientUpdated}
+            onClientsUpdatedMany={handleClientsUpdatedMany}
             onClientDeleted={handleClientDeleted}
+            onClientsDeletedMany={handleClientsDeletedMany}
+            onOpenCreateBatch={() => setShowCreateBatchModal(true)}
             onGoToLog={() => setActivePage("log")}
+            onNotify={notify}
+          />
+        ) : (
+          <BatchesPage
+            batches={batches}
+            clients={clients}
+            onClientUpdated={handleClientUpdated}
+            onClientsUpdatedMany={handleClientsUpdatedMany}
+            onClientDeleted={handleClientDeleted}
+            onClientsDeletedMany={handleClientsDeletedMany}
+            onBatchesChanged={refreshBatchesAndClients}
+            onOpenCreateBatch={() => setShowCreateBatchModal(true)}
+            onLogIntoBatch={(batchId) => {
+              handleSelectBatch(batchId);
+              setActivePage("log");
+            }}
             onNotify={notify}
           />
         )}
       </main>
+
+      {/* Reusable Create Batch Modal */}
+      <CreateBatchModal
+        isOpen={showCreateBatchModal}
+        existingBatches={batches}
+        onClose={() => setShowCreateBatchModal(false)}
+        onCreate={handleCreateBatch}
+      />
 
       {/* Floating Toast Notification */}
       {toast && (

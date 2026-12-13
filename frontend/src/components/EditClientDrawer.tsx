@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { CalendarClock, Save, X } from "lucide-react";
 import {
+  BatchRecord,
   CLIENT_STATUS_OPTIONS,
   ClientRecord,
   ClientStatus,
@@ -15,6 +16,7 @@ import { PdfDropzone } from "./PdfDropzone";
 
 interface EditClientDrawerProps {
   client: ClientRecord | null;
+  batches: BatchRecord[];
   onClose: () => void;
   onSaved: (updated: ClientRecord) => void;
   onNotify: (message: string, type?: "success" | "error") => void;
@@ -22,6 +24,7 @@ interface EditClientDrawerProps {
 
 export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
   client,
+  batches,
   onClose,
   onSaved,
   onNotify,
@@ -32,6 +35,7 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
   const [demoAppSent, setDemoAppSent] = useState<DemoAppOption>("Northstar-HR");
   const [dateSent, setDateSent] = useState("");
   const [status, setStatus] = useState<ClientStatus>("Sent");
+  const [batchId, setBatchId] = useState<number | null>(null);
   const [emailScheduled, setEmailScheduled] = useState(false);
   const [scheduledEmailDate, setScheduledEmailDate] = useState("");
   const [notes, setNotes] = useState("");
@@ -52,6 +56,7 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
     setDemoAppSent(client.demo_app_sent);
     setDateSent(client.date_sent);
     setStatus(client.status);
+    setBatchId(client.batch_id);
     setEmailScheduled(Boolean(client.scheduled_email_date));
     setScheduledEmailDate(client.scheduled_email_date || getTomorrowIso());
     setNotes(client.notes);
@@ -104,6 +109,7 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
           : null,
         payment_status: paymentStatus,
         scheduled_email_date: emailScheduled && scheduledEmailDate ? scheduledEmailDate : null,
+        batch_id: batchId,
       });
 
       if (newPdfFile) {
@@ -267,6 +273,21 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
                 />
               )}
             </div>
+          </div>
+
+          <div>
+            <label className="label-apple">Batch</label>
+            <select
+              value={batchId ?? ""}
+              onChange={(e) => setBatchId(Number(e.target.value) || null)}
+              className="input-apple"
+            >
+              {batches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>

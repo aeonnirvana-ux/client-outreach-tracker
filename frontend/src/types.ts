@@ -48,6 +48,8 @@ export interface ClientRecord {
   pdf_original_name: string | null;
   pdf_uploaded_at: string | null;
   scheduled_email_date: string | null;
+  batch_id: number | null;
+  batch_name: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -66,6 +68,14 @@ export interface ClientCreatePayload {
   monthly_retainer_usd: number | null;
   payment_status: PaymentStatus;
   scheduled_email_date: string | null;
+  batch_id: number | null;
+}
+
+export interface BatchRecord {
+  id: number;
+  name: string;
+  client_count: number;
+  created_at: string;
 }
 
 export type ClientUpdatePayload = Partial<ClientCreatePayload>;

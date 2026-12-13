@@ -1,4 +1,9 @@
-import { ClientCreatePayload, ClientRecord, ClientUpdatePayload } from "./types";
+import {
+  BatchRecord,
+  ClientCreatePayload,
+  ClientRecord,
+  ClientUpdatePayload,
+} from "./types";
 
 async function parseError(res: Response): Promise<string> {
   try {
@@ -11,6 +16,64 @@ async function parseError(res: Response): Promise<string> {
     // ignore
   }
   return `Request failed (${res.status})`;
+}
+
+export async function fetchBatches(): Promise<BatchRecord[]> {
+  const res = await fetch("/api/batches");
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function createBatch(name: string): Promise<BatchRecord> {
+  const res = await fetch("/api/batches", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function renameBatch(id: number, name: string): Promise<BatchRecord> {
+  const res = await fetch(`/api/batches/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function deleteBatch(id: number): Promise<void> {
+  const res = await fetch(`/api/batches/${id}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+}
+
+export async function bulkMoveClients(
+  clientIds: number[],
+  targetBatchId: number
+): Promise<ClientRecord[]> {
+  const res = await fetch("/api/clients/bulk-move", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      client_ids: clientIds,
+      target_batch_id: targetBatchId,
+    }),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function bulkDeleteClients(clientIds: number[]): Promise<void> {
+  const res = await fetch("/api/clients/bulk-delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ client_ids: clientIds }),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
 }
 
 export async function fetchClients(): Promise<ClientRecord[]> {

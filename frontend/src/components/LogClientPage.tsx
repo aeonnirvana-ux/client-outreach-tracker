@@ -5,10 +5,13 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  FolderPlus,
+  Layers,
   Plus,
   RotateCcw,
 } from "lucide-react";
 import {
+  BatchRecord,
   CLIENT_STATUS_OPTIONS,
   ClientCreatePayload,
   ClientRecord,
@@ -23,6 +26,10 @@ import { getTodayIso, getTomorrowIso } from "../utils";
 import { PdfDropzone } from "./PdfDropzone";
 
 interface LogClientPageProps {
+  batches: BatchRecord[];
+  selectedBatchId: number | null;
+  onSelectBatch: (batchId: number) => void;
+  onOpenCreateBatch: () => void;
   onClientCreated: (client: ClientRecord) => void;
   onGoToTable: () => void;
   onNotify: (message: string, type?: "success" | "error") => void;
@@ -38,6 +45,10 @@ const PLAN_PRESETS = [
 const SPLIT_PRESETS = ["40/30/30", "50/50", "100% Upfront", "Monthly"];
 
 export const LogClientPage: React.FC<LogClientPageProps> = ({
+  batches,
+  selectedBatchId,
+  onSelectBatch,
+  onOpenCreateBatch,
   onClientCreated,
   onGoToTable,
   onNotify,
@@ -115,6 +126,7 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
           : null,
         payment_status: paymentStatus,
         scheduled_email_date: emailScheduled && scheduledEmailDate ? scheduledEmailDate : null,
+        batch_id: selectedBatchId,
       };
 
       let created = await createClient(payload);
@@ -166,6 +178,50 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
         onSubmit={handleSubmit}
         className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-card"
       >
+        {/* Sticky SELECT BATCH Header Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-slate-50/90 px-6 py-4 sm:px-8">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-900 text-white">
+              <Layers className="h-4 w-4" />
+            </div>
+            <div>
+              <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Select Batch
+              </span>
+              <span className="text-[11px] text-slate-400">
+                Stays locked for every client until you change it
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Select Batch"
+              value={selectedBatchId ?? ""}
+              onChange={(e) => {
+                const val = Number(e.target.value);
+                if (!Number.isNaN(val) && val > 0) onSelectBatch(val);
+              }}
+              className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-900 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-4 focus:ring-blue-500/10"
+            >
+              {batches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name} ({b.client_count})
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={onOpenCreateBatch}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-sm transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+            >
+              <FolderPlus className="h-3.5 w-3.5" />
+              New Batch
+            </button>
+          </div>
+        </div>
+
         {/* Core Outreach Fields */}
         <div className="space-y-5 p-6 sm:p-8">
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">

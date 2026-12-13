@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +25,39 @@ def get_connection() -> sqlite3.Connection:
 
 def init_db() -> None:
     ensure_directories()
+    now = datetime.now(timezone.utc).isoformat()
     with get_connection() as conn:
+        # 1. Batches table
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS batches (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+
+        # Ensure "Batch 1" exists as default batch
+        row = conn.execute(
+            "SELECT id FROM batches WHERE name = 'Batch 1'"
+        ).fetchone()
+        if row is None:
+            existing_any = conn.execute(
+                "SELECT id FROM batches ORDER BY id ASC LIMIT 1"
+            ).fetchone()
+            if existing_any is None:
+                cur = conn.execute(
+                    "INSERT INTO batches (name, created_at) VALUES (?, ?)",
+                    ("Batch 1", now),
+                )
+                default_batch_id = cur.lastrowid
+            else:
+                default_batch_id = existing_any["id"]
+        else:
+            default_batch_id = row["id"]
+
+        # 2. Clients table
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS clients (
@@ -45,18 +78,28 @@ def init_db() -> None:
                 pdf_original_name TEXT,
                 pdf_uploaded_at TEXT,
                 scheduled_email_date TEXT,
+                batch_id INTEGER,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
             """
         )
-        # Safe non-destructive migration for existing SQLite databases
+
+        # Safe non-destructive migrations for existing SQLite databases
         existing_cols = {
-            row["name"]
-            for row in conn.execute("PRAGMA table_info(clients)").fetchall()
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(clients)").fetchall()
         }
         if "scheduled_email_date" not in existing_cols:
             conn.execute("ALTER TABLE clients ADD COLUMN scheduled_email_date TEXT")
+        if "batch_id" not in existing_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN batch_id INTEGER")
+
+        # Move all unassigned existing clients into Batch 1
+        conn.execute(
+            "UPDATE clients SET batch_id = ? WHERE batch_id IS NULL",
+            (default_batch_id,),
+        )
         conn.commit()
 
 

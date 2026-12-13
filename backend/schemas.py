@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 DemoAppOption = Literal[
@@ -44,6 +44,7 @@ class ClientCreate(BaseModel):
     monthly_retainer_usd: Optional[float] = Field(default=None, ge=0)
     payment_status: PaymentStatus = "Unpaid"
     scheduled_email_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    batch_id: Optional[int] = None
 
     @field_validator("scheduled_email_date", mode="before")
     @classmethod
@@ -67,6 +68,7 @@ class ClientUpdate(BaseModel):
     monthly_retainer_usd: Optional[float] = Field(default=None, ge=0)
     payment_status: Optional[PaymentStatus] = None
     scheduled_email_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    batch_id: Optional[int] = None
 
     @field_validator("scheduled_email_date", mode="before")
     @classmethod
@@ -94,5 +96,31 @@ class ClientOut(BaseModel):
     pdf_original_name: Optional[str]
     pdf_uploaded_at: Optional[str]
     scheduled_email_date: Optional[str] = None
+    batch_id: Optional[int] = None
+    batch_name: Optional[str] = None
     created_at: str
     updated_at: str
+
+
+class BatchCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+
+
+class BatchUpdate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+
+
+class BatchOut(BaseModel):
+    id: int
+    name: str
+    client_count: int = 0
+    created_at: str
+
+
+class BulkMoveRequest(BaseModel):
+    client_ids: List[int] = Field(..., min_length=1)
+    target_batch_id: int
+
+
+class BulkDeleteRequest(BaseModel):
+    client_ids: List[int] = Field(..., min_length=1)
