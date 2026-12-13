@@ -771,6 +771,20 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
                             {client.client_email}
                           </a>
                         )}
+                        {(client.cc_email || client.bcc_email) && (
+                          <div className="mt-0.5 flex flex-wrap gap-x-2 text-[10px] text-slate-400">
+                            {client.cc_email && (
+                              <span title={`CC: ${client.cc_email}`}>
+                                CC: {client.cc_email}
+                              </span>
+                            )}
+                            {client.bcc_email && (
+                              <span title={`BCC: ${client.bcc_email}`}>
+                                BCC: {client.bcc_email}
+                              </span>
+                            )}
+                          </div>
+                        )}
                         {client.notes && (
                           <p
                             className="mt-1 max-w-[260px] truncate text-[11px] text-slate-400"

@@ -64,6 +64,8 @@ def init_db() -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 client_name TEXT NOT NULL,
                 client_email TEXT NOT NULL DEFAULT '',
+                cc_email TEXT NOT NULL DEFAULT '',
+                bcc_email TEXT NOT NULL DEFAULT '',
                 company_name TEXT NOT NULL,
                 demo_app_sent TEXT NOT NULL DEFAULT 'Northstar-HR',
                 date_sent TEXT NOT NULL,
@@ -94,6 +96,10 @@ def init_db() -> None:
             conn.execute("ALTER TABLE clients ADD COLUMN scheduled_email_date TEXT")
         if "batch_id" not in existing_cols:
             conn.execute("ALTER TABLE clients ADD COLUMN batch_id INTEGER")
+        if "cc_email" not in existing_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN cc_email TEXT NOT NULL DEFAULT ''")
+        if "bcc_email" not in existing_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN bcc_email TEXT NOT NULL DEFAULT ''")
 
         # Move all unassigned existing clients into Batch 1
         conn.execute(

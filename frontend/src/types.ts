@@ -34,6 +34,8 @@ export interface ClientRecord {
   id: number;
   client_name: string;
   client_email: string;
+  cc_email: string;
+  bcc_email: string;
   company_name: string;
   demo_app_sent: DemoAppOption;
   date_sent: string;
@@ -57,6 +59,8 @@ export interface ClientRecord {
 export interface ClientCreatePayload {
   client_name: string;
   client_email: string;
+  cc_email: string;
+  bcc_email: string;
   company_name: string;
   demo_app_sent: DemoAppOption;
   date_sent: string;

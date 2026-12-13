@@ -33,6 +33,8 @@ PaymentStatus = Literal[
 class ClientCreate(BaseModel):
     client_name: str = Field(..., min_length=1, max_length=200)
     client_email: str = Field(default="", max_length=254)
+    cc_email: str = Field(default="", max_length=500)
+    bcc_email: str = Field(default="", max_length=500)
     company_name: str = Field(..., min_length=1, max_length=200)
     demo_app_sent: DemoAppOption = "Northstar-HR"
     date_sent: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
@@ -57,6 +59,8 @@ class ClientCreate(BaseModel):
 class ClientUpdate(BaseModel):
     client_name: Optional[str] = Field(default=None, min_length=1, max_length=200)
     client_email: Optional[str] = Field(default=None, max_length=254)
+    cc_email: Optional[str] = Field(default=None, max_length=500)
+    bcc_email: Optional[str] = Field(default=None, max_length=500)
     company_name: Optional[str] = Field(default=None, min_length=1, max_length=200)
     demo_app_sent: Optional[DemoAppOption] = None
     date_sent: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
@@ -82,6 +86,8 @@ class ClientOut(BaseModel):
     id: int
     client_name: str
     client_email: str
+    cc_email: str = ""
+    bcc_email: str = ""
     company_name: str
     demo_app_sent: str
     date_sent: str

@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Layers,
   LayoutList,
+  Mail,
   PlusCircle,
   XCircle,
 } from "lucide-react";
@@ -11,9 +12,10 @@ import { createBatch, fetchBatches, fetchClients } from "./api";
 import { LogClientPage } from "./components/LogClientPage";
 import { MasterTablePage } from "./components/MasterTablePage";
 import { BatchesPage } from "./components/BatchesPage";
+import { CreateEmailPage } from "./components/CreateEmailPage";
 import { CreateBatchModal } from "./components/CreateBatchModal";
 
-type ActivePage = "log" | "table" | "batches";
+type ActivePage = "log" | "table" | "batches" | "email";
 
 interface ToastState {
   message: string;
@@ -222,6 +224,18 @@ export const App: React.FC = () => {
                 {batches.length}
               </span>
             </button>
+            <button
+              type="button"
+              onClick={() => setActivePage("email")}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium transition-all sm:px-4 ${
+                activePage === "email"
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Mail className="h-3.5 w-3.5" />
+              Create Email
+            </button>
           </nav>
         </div>
       </header>
@@ -251,7 +265,7 @@ export const App: React.FC = () => {
             onGoToLog={() => setActivePage("log")}
             onNotify={notify}
           />
-        ) : (
+        ) : activePage === "batches" ? (
           <BatchesPage
             batches={batches}
             clients={clients}
@@ -265,6 +279,13 @@ export const App: React.FC = () => {
               handleSelectBatch(batchId);
               setActivePage("log");
             }}
+            onNotify={notify}
+          />
+        ) : (
+          <CreateEmailPage
+            clients={clients}
+            batches={batches}
+            onClientUpdated={handleClientUpdated}
             onNotify={notify}
           />
         )}

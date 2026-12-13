@@ -32,6 +32,8 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
   const [companyName, setCompanyName] = useState("");
   const [clientName, setClientName] = useState("");
   const [clientEmail, setClientEmail] = useState("");
+  const [ccEmail, setCcEmail] = useState("");
+  const [bccEmail, setBccEmail] = useState("");
   const [demoAppSent, setDemoAppSent] = useState<DemoAppOption>("Northstar-HR");
   const [dateSent, setDateSent] = useState("");
   const [status, setStatus] = useState<ClientStatus>("Sent");
@@ -53,6 +55,8 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
     setCompanyName(client.company_name);
     setClientName(client.client_name);
     setClientEmail(client.client_email);
+    setCcEmail(client.cc_email || "");
+    setBccEmail(client.bcc_email || "");
     setDemoAppSent(client.demo_app_sent);
     setDateSent(client.date_sent);
     setStatus(client.status);
@@ -97,6 +101,8 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
         company_name: companyName.trim(),
         client_name: clientName.trim(),
         client_email: clientEmail.trim(),
+        cc_email: ccEmail.trim(),
+        bcc_email: bccEmail.trim(),
         demo_app_sent: demoAppSent,
         date_sent: dateSent,
         status,
@@ -190,7 +196,7 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="label-apple">Client Email</label>
+              <label className="label-apple">Main Email (To)</label>
               <input
                 type="email"
                 value={clientEmail}
@@ -211,6 +217,29 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
                   </option>
                 ))}
               </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="label-apple">CC Email(s)</label>
+              <input
+                type="text"
+                value={ccEmail}
+                onChange={(e) => setCcEmail(e.target.value)}
+                placeholder="Comma-separated CC emails"
+                className="input-apple"
+              />
+            </div>
+            <div>
+              <label className="label-apple">BCC Email(s)</label>
+              <input
+                type="text"
+                value={bccEmail}
+                onChange={(e) => setBccEmail(e.target.value)}
+                placeholder="Comma-separated BCC emails"
+                className="input-apple"
+              />
             </div>
           </div>
 

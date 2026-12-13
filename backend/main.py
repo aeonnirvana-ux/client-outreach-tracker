@@ -244,15 +244,17 @@ def create_client(payload: ClientCreate) -> dict[str, Any]:
         cursor = conn.execute(
             """
             INSERT INTO clients (
-                client_name, client_email, company_name, demo_app_sent,
+                client_name, client_email, cc_email, bcc_email, company_name, demo_app_sent,
                 date_sent, status, notes, plan_scope, deal_value_usd,
                 payment_split, monthly_retainer_usd, payment_status,
                 scheduled_email_date, batch_id, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 payload.client_name.strip(),
                 payload.client_email.strip(),
+                payload.cc_email.strip(),
+                payload.bcc_email.strip(),
                 payload.company_name.strip(),
                 payload.demo_app_sent,
                 payload.date_sent,
@@ -325,7 +327,16 @@ def update_client(client_id: int, payload: ClientUpdate) -> dict[str, Any]:
     if not updates:
         return _get_client_or_404(client_id)
 
-    for key in ("client_name", "client_email", "company_name", "notes", "plan_scope", "payment_split"):
+    for key in (
+        "client_name",
+        "client_email",
+        "cc_email",
+        "bcc_email",
+        "company_name",
+        "notes",
+        "plan_scope",
+        "payment_split",
+    ):
         if key in updates and isinstance(updates[key], str):
             updates[key] = updates[key].strip()
 
@@ -454,6 +465,8 @@ def export_clients_csv() -> StreamingResponse:
             "Company Name",
             "Client Name",
             "Client Email",
+            "CC Email",
+            "BCC Email",
             "Demo App Sent",
             "Date Sent",
             "Scheduled Email Date",
@@ -479,6 +492,8 @@ def export_clients_csv() -> StreamingResponse:
                 item["company_name"],
                 item["client_name"],
                 item["client_email"],
+                item.get("cc_email") or "",
+                item.get("bcc_email") or "",
                 item["demo_app_sent"],
                 item["date_sent"],
                 item.get("scheduled_email_date") or "",

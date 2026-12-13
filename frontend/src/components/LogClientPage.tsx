@@ -55,6 +55,8 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
 }) => {
   const [clientName, setClientName] = useState("");
   const [clientEmail, setClientEmail] = useState("");
+  const [ccEmail, setCcEmail] = useState("");
+  const [bccEmail, setBccEmail] = useState("");
   const [companyName, setCompanyName] = useState("");
   const [demoAppSent, setDemoAppSent] = useState<DemoAppOption>("Northstar-HR");
   const [dateSent, setDateSent] = useState<string>(getTodayIso());
@@ -85,6 +87,8 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
   const resetForm = () => {
     setClientName("");
     setClientEmail("");
+    setCcEmail("");
+    setBccEmail("");
     setCompanyName("");
     setDemoAppSent("Northstar-HR");
     setDateSent(getTodayIso());
@@ -113,6 +117,8 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
       const payload: ClientCreatePayload = {
         client_name: clientName.trim(),
         client_email: clientEmail.trim(),
+        cc_email: ccEmail.trim(),
+        bcc_email: bccEmail.trim(),
         company_name: companyName.trim(),
         demo_app_sent: demoAppSent,
         date_sent: dateSent || getTodayIso(),
@@ -260,7 +266,7 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
             <div>
               <label htmlFor="client-email" className="label-apple">
-                Client Email
+                Main Email (To)
               </label>
               <input
                 id="client-email"
@@ -288,6 +294,36 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
                   </option>
                 ))}
               </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <div>
+              <label htmlFor="cc-email" className="label-apple">
+                CC Email(s) <span className="font-normal text-slate-400">(optional, comma-separated)</span>
+              </label>
+              <input
+                id="cc-email"
+                type="text"
+                value={ccEmail}
+                onChange={(e) => setCcEmail(e.target.value)}
+                placeholder="ops@acmestaffing.com, vp@acmestaffing.com"
+                className="input-apple"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="bcc-email" className="label-apple">
+                BCC Email(s) <span className="font-normal text-slate-400">(optional, comma-separated)</span>
+              </label>
+              <input
+                id="bcc-email"
+                type="text"
+                value={bccEmail}
+                onChange={(e) => setBccEmail(e.target.value)}
+                placeholder="archive@yourcompany.com"
+                className="input-apple"
+              />
             </div>
           </div>
 
