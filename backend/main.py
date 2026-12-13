@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 
 from database import PDF_UPLOAD_DIR, PROJECT_ROOT, get_connection, init_db, row_to_dict
 from schemas import ClientCreate, ClientOut, ClientUpdate
+from sheets_export import build_styled_sheets_workbook
 
 app = FastAPI(title="Client Outreach & Deal Tracker", version="1.0.0")
 
@@ -312,6 +313,22 @@ def export_clients_csv() -> StreamingResponse:
     return StreamingResponse(
         iter([buffer.getvalue()]),
         media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.get("/api/export/sheets")
+def export_clients_sheets() -> Response:
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM clients ORDER BY date_sent DESC, id DESC"
+        ).fetchall()
+    clients = [row_to_dict(r) for r in rows]
+    xlsx_bytes = build_styled_sheets_workbook(clients, _compute_days_without_reply)
+    filename = f"Client_Outreach_Tracker_{date.today().isoformat()}.xlsx"
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 

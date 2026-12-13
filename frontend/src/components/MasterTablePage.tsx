@@ -7,7 +7,9 @@ import {
   Clock,
   DollarSign,
   Download,
+  ExternalLink,
   Eye,
+  FileSpreadsheet,
   FileUp,
   Pencil,
   Plus,
@@ -21,6 +23,7 @@ import { CLIENT_STATUS_OPTIONS, ClientRecord, ClientStatus } from "../types";
 import {
   deleteClient,
   getExportCsvUrl,
+  getExportSheetsUrl,
   getPdfDownloadUrl,
   updateClient,
   uploadClientPdf,
@@ -93,6 +96,7 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
   const [editingClient, setEditingClient] = useState<ClientRecord | null>(null);
   const [uploadingClientId, setUploadingClientId] = useState<number | null>(null);
   const [schedulingClientId, setSchedulingClientId] = useState<number | null>(null);
+  const [showSheetsModal, setShowSheetsModal] = useState(false);
 
   const uploadTargetIdRef = useRef<number | null>(null);
   const tableFileInputRef = useRef<HTMLInputElement>(null);
@@ -375,12 +379,29 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const link = document.createElement("a");
+                  link.href = getExportSheetsUrl();
+                  link.download = "";
+                  document.body.appendChild(link);
+                  link.click();
+                  link.remove();
+                  setShowSheetsModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 shadow-sm transition hover:bg-emerald-100"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+                Open in Google Sheets
+              </button>
               <a
                 href={getExportCsvUrl()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 shadow-sm transition hover:bg-slate-50"
+                title="Download raw CSV"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 shadow-sm transition hover:bg-slate-50 hover:text-slate-900"
               >
                 <Download className="h-3.5 w-3.5" />
-                Export CSV
+                CSV
               </a>
               <button
                 type="button"
@@ -851,6 +872,91 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
         onSaved={onClientUpdated}
         onNotify={onNotify}
       />
+
+      {/* Google Sheets Guided Export Modal */}
+      {showSheetsModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm"
+          onClick={() => setShowSheetsModal(false)}
+        >
+          <div
+            className="w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl ring-1 ring-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 bg-emerald-50/70 px-6 py-4">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-700 text-white shadow-sm">
+                  <FileSpreadsheet className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Ready for Google Sheets
+                  </h3>
+                  <p className="text-xs text-emerald-700">
+                    Styled dashboard file downloaded
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSheetsModal(false)}
+                className="rounded-xl p-1.5 text-slate-400 transition hover:bg-white/70 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-4 px-6 py-5 text-sm text-slate-600">
+              <p className="text-xs leading-relaxed text-slate-500">
+                Your formatted tracker (with forest-green headers, live KPI cards, color-coded status pills, and summary totals) has been downloaded.
+              </p>
+
+              <ol className="space-y-2.5 text-xs text-slate-700">
+                <li className="flex items-start gap-2.5">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-[11px] font-bold text-emerald-800">
+                    1
+                  </span>
+                  <span>
+                    Click <strong>Open Google Sheets</strong> below to launch a new sheet in Chrome.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-[11px] font-bold text-emerald-800">
+                    2
+                  </span>
+                  <span>
+                    In Google Sheets, click <strong>File → Import → Upload</strong> and drag in the downloaded{" "}
+                    <code className="rounded bg-slate-100 px-1 py-0.5 text-[11px]">
+                      Client_Outreach_Tracker.xlsx
+                    </code>{" "}
+                    file.
+                  </span>
+                </li>
+              </ol>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowSheetsModal(false)}
+                  className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-medium text-slate-600 transition hover:bg-slate-50"
+                >
+                  Close
+                </button>
+                <a
+                  href="https://sheets.new"
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={() => setShowSheetsModal(false)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-800"
+                >
+                  Open Google Sheets
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

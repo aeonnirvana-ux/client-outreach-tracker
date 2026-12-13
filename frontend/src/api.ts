@@ -80,3 +80,7 @@ export function getPdfDownloadUrl(id: number): string {
 export function getExportCsvUrl(): string {
   return "/api/export/csv";
 }
+
+export function getExportSheetsUrl(): string {
+  return "/api/export/sheets";
+}
