@@ -1,0 +1,731 @@
+import React, { useMemo, useRef, useState } from "react";
+import {
+  AlertCircle,
+  ArrowUpDown,
+  CheckCircle2,
+  Clock,
+  DollarSign,
+  Download,
+  Eye,
+  FileUp,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+  Users,
+} from "lucide-react";
+import { CLIENT_STATUS_OPTIONS, ClientRecord, ClientStatus } from "../types";
+import {
+  deleteClient,
+  getExportCsvUrl,
+  getPdfDownloadUrl,
+  updateClient,
+  uploadClientPdf,
+} from "../api";
+import {
+  computeKpis,
+  formatCurrency,
+  formatShortDate,
+  getDaysWithoutReply,
+  getDemoAppBadgeClasses,
+  getPaymentStatusClasses,
+  getStatusSelectClasses,
+} from "../utils";
+import { PdfPreviewModal } from "./PdfPreviewModal";
+import { EditClientDrawer } from "./EditClientDrawer";
+
+interface MasterTablePageProps {
+  clients: ClientRecord[];
+  isLoading: boolean;
+  onClientUpdated: (updated: ClientRecord) => void;
+  onClientDeleted: (id: number) => void;
+  onGoToLog: () => void;
+  onNotify: (message: string, type?: "success" | "error") => void;
+}
+
+type QuickFilter =
+  | "All"
+  | "Awaiting Reply"
+  | "Needs Follow-Up (3d+)"
+  | "Accepted"
+  | "Northstar-HR"
+  | "Kestrel HR";
+
+type SortKey =
+  | "company_name"
+  | "demo_app_sent"
+  | "date_sent"
+  | "days_without_reply"
+  | "status"
+  | "deal_value_usd";
+
+const QUICK_FILTERS: QuickFilter[] = [
+  "All",
+  "Awaiting Reply",
+  "Needs Follow-Up (3d+)",
+  "Accepted",
+  "Northstar-HR",
+  "Kestrel HR",
+];
+
+export const MasterTablePage: React.FC<MasterTablePageProps> = ({
+  clients,
+  isLoading,
+  onClientUpdated,
+  onClientDeleted,
+  onGoToLog,
+  onNotify,
+}) => {
+  const [search, setSearch] = useState("");
+  const [activeFilter, setActiveFilter] = useState<QuickFilter>("All");
+  const [sortKey, setSortKey] = useState<SortKey>("date_sent");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+
+  const [previewClientId, setPreviewClientId] = useState<number | null>(null);
+  const [editingClient, setEditingClient] = useState<ClientRecord | null>(null);
+  const [uploadingClientId, setUploadingClientId] = useState<number | null>(null);
+
+  const uploadTargetIdRef = useRef<number | null>(null);
+  const tableFileInputRef = useRef<HTMLInputElement>(null);
+
+  const kpis = useMemo(() => computeKpis(clients), [clients]);
+
+  const previewClient = useMemo(
+    () => clients.find((c) => c.id === previewClientId) ?? null,
+    [clients, previewClientId]
+  );
+
+  const toggleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setSortKey(key);
+      setSortDir(key === "company_name" || key === "demo_app_sent" ? "asc" : "desc");
+    }
+  };
+
+  const filteredAndSorted = useMemo(() => {
+    const q = search.trim().toLowerCase();
+
+    const filtered = clients.filter((client) => {
+      const days = getDaysWithoutReply(client.date_sent, client.status);
+
+      if (activeFilter === "Awaiting Reply" && days === null) return false;
+      if (activeFilter === "Needs Follow-Up (3d+)" && (days === null || days < 3))
+        return false;
+      if (activeFilter === "Accepted" && client.status !== "Accepted") return false;
+      if (activeFilter === "Northstar-HR" && client.demo_app_sent !== "Northstar-HR")
+        return false;
+      if (activeFilter === "Kestrel HR" && client.demo_app_sent !== "Kestrel HR")
+        return false;
+
+      if (!q) return true;
+      return (
+        client.company_name.toLowerCase().includes(q) ||
+        client.client_name.toLowerCase().includes(q) ||
+        client.client_email.toLowerCase().includes(q) ||
+        client.demo_app_sent.toLowerCase().includes(q) ||
+        client.plan_scope.toLowerCase().includes(q) ||
+        client.notes.toLowerCase().includes(q)
+      );
+    });
+
+    const dir = sortDir === "asc" ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      switch (sortKey) {
+        case "company_name":
+          return a.company_name.localeCompare(b.company_name) * dir;
+        case "demo_app_sent":
+          return a.demo_app_sent.localeCompare(b.demo_app_sent) * dir;
+        case "date_sent":
+          return a.date_sent.localeCompare(b.date_sent) * dir;
+        case "status":
+          return a.status.localeCompare(b.status) * dir;
+        case "days_without_reply": {
+          const da = getDaysWithoutReply(a.date_sent, a.status) ?? -1;
+          const db = getDaysWithoutReply(b.date_sent, b.status) ?? -1;
+          return (da - db) * dir;
+        }
+        case "deal_value_usd": {
+          const va = a.deal_value_usd ?? -1;
+          const vb = b.deal_value_usd ?? -1;
+          return (va - vb) * dir;
+        }
+      }
+    });
+  }, [clients, search, activeFilter, sortKey, sortDir]);
+
+  const handleInlineStatusChange = async (
+    client: ClientRecord,
+    newStatus: ClientStatus
+  ) => {
+    try {
+      const updated = await updateClient(client.id, { status: newStatus });
+      onClientUpdated(updated);
+      onNotify(`${client.company_name} → ${newStatus}`, "success");
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Failed to update status.",
+        "error"
+      );
+    }
+  };
+
+  const handleDelete = async (client: ClientRecord) => {
+    const confirmed = window.confirm(
+      `Delete ${client.company_name} (${client.client_name})? This also removes any attached PDF.`
+    );
+    if (!confirmed) return;
+
+    try {
+      await deleteClient(client.id);
+      onClientDeleted(client.id);
+      onNotify(`Deleted ${client.company_name}`, "success");
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Failed to delete client.",
+        "error"
+      );
+    }
+  };
+
+  const handleUploadPdf = async (client: ClientRecord, file: File) => {
+    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      onNotify("Only PDF files are supported.", "error");
+      return;
+    }
+    setUploadingClientId(client.id);
+    try {
+      const updated = await uploadClientPdf(client.id, file);
+      onClientUpdated(updated);
+      onNotify(`Attached ${file.name} to ${client.company_name}`, "success");
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Failed to upload PDF.",
+        "error"
+      );
+    } finally {
+      setUploadingClientId(null);
+    }
+  };
+
+  const triggerTableUpload = (clientId: number) => {
+    uploadTargetIdRef.current = clientId;
+    tableFileInputRef.current?.click();
+  };
+
+  const filterCounts = useMemo(() => {
+    const counts: Record<QuickFilter, number> = {
+      All: clients.length,
+      "Awaiting Reply": kpis.awaitingReply,
+      "Needs Follow-Up (3d+)": kpis.overdueFollowups,
+      Accepted: kpis.acceptedDeals,
+      "Northstar-HR": clients.filter((c) => c.demo_app_sent === "Northstar-HR").length,
+      "Kestrel HR": clients.filter((c) => c.demo_app_sent === "Kestrel HR").length,
+    };
+    return counts;
+  }, [clients, kpis]);
+
+  return (
+    <div className="space-y-6">
+      {/* Hidden file input for 1-click upload/replace from table */}
+      <input
+        ref={tableFileInputRef}
+        type="file"
+        accept=".pdf,application/pdf"
+        className="hidden"
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          const targetId = uploadTargetIdRef.current;
+          if (!file || targetId === null) return;
+          const targetClient = clients.find((c) => c.id === targetId);
+          if (targetClient) {
+            await handleUploadPdf(targetClient, file);
+          }
+        }}
+      />
+
+      {/* Top KPI Bar */}
+      <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-5">
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">Total Logged</span>
+            <Users className="h-4 w-4 text-slate-400" />
+          </div>
+          <p className="mt-2 text-2xl font-semibold tracking-tight text-slate-900">
+            {kpis.totalLogged}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">Awaiting Reply</span>
+            <Clock className="h-4 w-4 text-blue-500" />
+          </div>
+          <p className="mt-2 text-2xl font-semibold tracking-tight text-slate-900">
+            {kpis.awaitingReply}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">
+              Overdue (3+ days)
+            </span>
+            <AlertCircle
+              className={`h-4 w-4 ${
+                kpis.overdueFollowups > 0 ? "text-amber-500" : "text-slate-400"
+              }`}
+            />
+          </div>
+          <p
+            className={`mt-2 text-2xl font-semibold tracking-tight ${
+              kpis.overdueFollowups > 0 ? "text-amber-600" : "text-slate-900"
+            }`}
+          >
+            {kpis.overdueFollowups}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">Accepted Deals</span>
+            <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+          </div>
+          <p className="mt-2 text-2xl font-semibold tracking-tight text-emerald-700">
+            {kpis.acceptedDeals}
+          </p>
+        </div>
+
+        <div className="col-span-2 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card sm:col-span-1">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">
+              Total Pipeline Value
+            </span>
+            <DollarSign className="h-4 w-4 text-indigo-500" />
+          </div>
+          <p className="mt-2 text-2xl font-semibold tracking-tight text-slate-900">
+            {formatCurrency(kpis.totalPipelineValue)}
+          </p>
+          {kpis.acceptedValue > 0 && (
+            <p className="mt-0.5 text-[11px] font-medium text-emerald-600">
+              {formatCurrency(kpis.acceptedValue)} accepted
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Toolbar: Search + Filter Pills + Export CSV */}
+      <div className="rounded-3xl border border-slate-200/80 bg-white shadow-card">
+        <div className="flex flex-col gap-3.5 border-b border-slate-100 p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative min-w-[240px] flex-1 max-w-md">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search company, client, email, plan, notes..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2 pl-9 pr-3.5 text-sm text-slate-900 placeholder-slate-400 transition focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-4 focus:ring-blue-500/10"
+              />
+            </div>
+
+            <div className="flex items-center gap-2">
+              <a
+                href={getExportCsvUrl()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 shadow-sm transition hover:bg-slate-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export CSV
+              </a>
+              <button
+                type="button"
+                onClick={onGoToLog}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-medium text-white shadow-sm transition hover:bg-slate-800"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Log Client
+              </button>
+            </div>
+          </div>
+
+          {/* Quick Filter Pills */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {QUICK_FILTERS.map((filter) => {
+              const isActive = activeFilter === filter;
+              return (
+                <button
+                  key={filter}
+                  type="button"
+                  onClick={() => setActiveFilter(filter)}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${
+                    isActive
+                      ? "bg-slate-900 text-white shadow-sm"
+                      : "bg-slate-100/80 text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
+                  }`}
+                >
+                  <span>{filter}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.2 text-[10px] ${
+                      isActive
+                        ? "bg-white/20 text-white"
+                        : "bg-white text-slate-500"
+                    }`}
+                  >
+                    {filterCounts[filter]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Full-width Crisp Table */}
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[1060px] border-collapse text-left">
+            <thead>
+              <tr className="border-b border-slate-100 bg-slate-50/60 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <th className="py-3 pl-5 pr-3">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort("company_name")}
+                    className="inline-flex items-center gap-1 hover:text-slate-800"
+                  >
+                    Company & Client
+                    <ArrowUpDown className="h-3 w-3" />
+                  </button>
+                </th>
+                <th className="px-3 py-3">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort("demo_app_sent")}
+                    className="inline-flex items-center gap-1 hover:text-slate-800"
+                  >
+                    Demo App
+                    <ArrowUpDown className="h-3 w-3" />
+                  </button>
+                </th>
+                <th className="px-3 py-3">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort("date_sent")}
+                    className="inline-flex items-center gap-1 hover:text-slate-800"
+                  >
+                    Date Logged
+                    <ArrowUpDown className="h-3 w-3" />
+                  </button>
+                </th>
+                <th className="px-3 py-3">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort("days_without_reply")}
+                    className="inline-flex items-center gap-1 hover:text-slate-800"
+                  >
+                    Days No Reply
+                    <ArrowUpDown className="h-3 w-3" />
+                  </button>
+                </th>
+                <th className="px-3 py-3">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort("status")}
+                    className="inline-flex items-center gap-1 hover:text-slate-800"
+                  >
+                    Status
+                    <ArrowUpDown className="h-3 w-3" />
+                  </button>
+                </th>
+                <th className="px-3 py-3">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort("deal_value_usd")}
+                    className="inline-flex items-center gap-1 hover:text-slate-800"
+                  >
+                    Plan & Payment
+                    <ArrowUpDown className="h-3 w-3" />
+                  </button>
+                </th>
+                <th className="px-3 py-3">PDF Attachment</th>
+                <th className="py-3 pl-3 pr-5 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {isLoading ? (
+                <tr>
+                  <td colSpan={8} className="py-16 text-center text-sm text-slate-400">
+                    Loading your clients...
+                  </td>
+                </tr>
+              ) : filteredAndSorted.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-16 text-center">
+                    <p className="text-sm font-medium text-slate-700">
+                      {clients.length === 0
+                        ? "No clients logged yet"
+                        : "No matching clients found"}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-400">
+                      {clients.length === 0
+                        ? "Log your first outreach prospect to start tracking follow-ups and deals."
+                        : "Try clearing your search or switching the active filter pill."}
+                    </p>
+                    {clients.length === 0 && (
+                      <button
+                        type="button"
+                        onClick={onGoToLog}
+                        className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-medium text-white transition hover:bg-slate-800"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Log First Client
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ) : (
+                filteredAndSorted.map((client) => {
+                  const days = getDaysWithoutReply(client.date_sent, client.status);
+                  const hasDealInfo =
+                    Boolean(client.plan_scope) ||
+                    client.deal_value_usd !== null ||
+                    Boolean(client.payment_split) ||
+                    client.monthly_retainer_usd !== null;
+
+                  return (
+                    <tr
+                      key={client.id}
+                      className="group transition-colors hover:bg-slate-50/80"
+                    >
+                      {/* Company & Client */}
+                      <td className="py-3.5 pl-5 pr-3 align-top">
+                        <div className="font-semibold text-slate-900">
+                          {client.company_name}
+                        </div>
+                        <div className="mt-0.5 text-xs text-slate-600">
+                          {client.client_name}
+                        </div>
+                        {client.client_email && (
+                          <a
+                            href={`mailto:${client.client_email}`}
+                            className="mt-0.5 block text-xs text-slate-400 hover:text-blue-600"
+                          >
+                            {client.client_email}
+                          </a>
+                        )}
+                        {client.notes && (
+                          <p
+                            className="mt-1 max-w-[260px] truncate text-[11px] text-slate-400"
+                            title={client.notes}
+                          >
+                            {client.notes}
+                          </p>
+                        )}
+                      </td>
+
+                      {/* Demo App Sent */}
+                      <td className="px-3 py-3.5 align-top">
+                        <span
+                          className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${getDemoAppBadgeClasses(
+                            client.demo_app_sent
+                          )}`}
+                        >
+                          {client.demo_app_sent}
+                        </span>
+                      </td>
+
+                      {/* Date Logged */}
+                      <td className="whitespace-nowrap px-3 py-3.5 align-top text-xs text-slate-600">
+                        {formatShortDate(client.date_sent)}
+                      </td>
+
+                      {/* Days Without Reply */}
+                      <td className="whitespace-nowrap px-3 py-3.5 align-top">
+                        {days === null ? (
+                          <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-400">
+                            {client.status === "Drafted" ? "Draft" : "—"}
+                          </span>
+                        ) : days >= 7 ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700 ring-1 ring-inset ring-rose-600/20">
+                            <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+                            {days}d overdue
+                          </span>
+                        ) : days >= 3 ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-inset ring-amber-600/20">
+                            <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                            {days}d follow up
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+                            {days === 0 ? "Today" : `${days}d`}
+                          </span>
+                        )}
+                      </td>
+
+                      {/* Inline Quick-Change Status */}
+                      <td className="px-3 py-3.5 align-top">
+                        <select
+                          aria-label={`Status for ${client.company_name}`}
+                          value={client.status}
+                          onChange={(e) =>
+                            handleInlineStatusChange(
+                              client,
+                              e.target.value as ClientStatus
+                            )
+                          }
+                          className={`cursor-pointer rounded-xl border px-2.5 py-1.5 text-xs font-medium transition focus:outline-none focus:ring-2 focus:ring-blue-500/20 ${getStatusSelectClasses(
+                            client.status
+                          )}`}
+                        >
+                          {CLIENT_STATUS_OPTIONS.map((opt) => (
+                            <option
+                              key={opt}
+                              value={opt}
+                              className="bg-white text-slate-900"
+                            >
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+
+                      {/* Plan & Payment Summary */}
+                      <td className="max-w-[230px] px-3 py-3.5 align-top">
+                        {!hasDealInfo ? (
+                          <span className="text-xs text-slate-300">—</span>
+                        ) : (
+                          <div className="space-y-1">
+                            {client.plan_scope && (
+                              <div
+                                className="truncate text-xs font-medium text-slate-800"
+                                title={client.plan_scope}
+                              >
+                                {client.plan_scope}
+                              </div>
+                            )}
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                              {client.deal_value_usd !== null && (
+                                <span className="font-semibold text-slate-900">
+                                  {formatCurrency(client.deal_value_usd)}
+                                </span>
+                              )}
+                              {client.payment_split && (
+                                <span className="text-slate-500">
+                                  ({client.payment_split})
+                                </span>
+                              )}
+                              {client.monthly_retainer_usd !== null && (
+                                <span className="text-slate-500">
+                                  + {formatCurrency(client.monthly_retainer_usd)}/mo
+                                </span>
+                              )}
+                            </div>
+                            <span
+                              className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium ${getPaymentStatusClasses(
+                                client.payment_status
+                              )}`}
+                            >
+                              {client.payment_status}
+                            </span>
+                          </div>
+                        )}
+                      </td>
+
+                      {/* PDF Attachment Column */}
+                      <td className="whitespace-nowrap px-3 py-3.5 align-top">
+                        {uploadingClientId === client.id ? (
+                          <span className="text-xs text-blue-600">Uploading...</span>
+                        ) : client.pdf_filename ? (
+                          <div className="space-y-1.5">
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setPreviewClientId(client.id)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2 py-1 text-xs font-medium text-blue-700 transition hover:bg-blue-100"
+                                title="Preview PDF"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                                Preview
+                              </button>
+                              <a
+                                href={getPdfDownloadUrl(client.id)}
+                                className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-1 text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+                                title="Download PDF"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => triggerTableUpload(client.id)}
+                                className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-1 text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+                                title="Replace PDF"
+                              >
+                                <RefreshCw className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            <p
+                              className="max-w-[165px] truncate text-[11px] text-slate-400"
+                              title={client.pdf_original_name || client.pdf_filename}
+                            >
+                              {client.pdf_original_name || client.pdf_filename}
+                            </p>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => triggerTableUpload(client.id)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-slate-300 bg-slate-50/70 px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:border-blue-400 hover:bg-blue-50/60 hover:text-blue-700"
+                          >
+                            <FileUp className="h-3.5 w-3.5" />
+                            Upload PDF
+                          </button>
+                        )}
+                      </td>
+
+                      {/* Quick Edit & Delete */}
+                      <td className="whitespace-nowrap py-3.5 pl-3 pr-5 text-right align-top">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setEditingClient(client)}
+                            className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+                            title="Quick Edit"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(client)}
+                            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                            title="Delete"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* 1-Click PDF Preview Modal */}
+      <PdfPreviewModal
+        client={previewClient}
+        onClose={() => setPreviewClientId(null)}
+        onReplacePdf={handleUploadPdf}
+      />
+
+      {/* Quick Edit Drawer */}
+      <EditClientDrawer
+        client={editingClient}
+        onClose={() => setEditingClient(null)}
+        onSaved={onClientUpdated}
+        onNotify={onNotify}
+      />
+    </div>
+  );
+};

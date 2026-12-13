@@ -1,0 +1,475 @@
+import React, { useEffect, useState } from "react";
+import {
+  Briefcase,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Plus,
+  RotateCcw,
+} from "lucide-react";
+import {
+  CLIENT_STATUS_OPTIONS,
+  ClientCreatePayload,
+  ClientRecord,
+  ClientStatus,
+  DEMO_APP_OPTIONS,
+  DemoAppOption,
+  PAYMENT_STATUS_OPTIONS,
+  PaymentStatus,
+} from "../types";
+import { createClient, uploadClientPdf } from "../api";
+import { getTodayIso } from "../utils";
+import { PdfDropzone } from "./PdfDropzone";
+
+interface LogClientPageProps {
+  onClientCreated: (client: ClientRecord) => void;
+  onGoToTable: () => void;
+  onNotify: (message: string, type?: "success" | "error") => void;
+}
+
+const PLAN_PRESETS = [
+  "White-Label Tier 1",
+  "Custom Portal Tier 2",
+  "Enterprise US + India Bundle",
+  "Pilot / Trial Setup",
+];
+
+const SPLIT_PRESETS = ["40/30/30", "50/50", "100% Upfront", "Monthly"];
+
+export const LogClientPage: React.FC<LogClientPageProps> = ({
+  onClientCreated,
+  onGoToTable,
+  onNotify,
+}) => {
+  const [clientName, setClientName] = useState("");
+  const [clientEmail, setClientEmail] = useState("");
+  const [companyName, setCompanyName] = useState("");
+  const [demoAppSent, setDemoAppSent] = useState<DemoAppOption>("Northstar-HR");
+  const [dateSent, setDateSent] = useState<string>(getTodayIso());
+  const [status, setStatus] = useState<ClientStatus>("Sent");
+  const [notes, setNotes] = useState("");
+
+  // Deal & Payment Details
+  const [showDealSection, setShowDealSection] = useState(false);
+  const [planScope, setPlanScope] = useState("");
+  const [dealValueUsd, setDealValueUsd] = useState("");
+  const [paymentSplit, setPaymentSplit] = useState("");
+  const [monthlyRetainerUsd, setMonthlyRetainerUsd] = useState("");
+  const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>("Unpaid");
+  const [pdfFile, setPdfFile] = useState<File | null>(null);
+
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [lastCreated, setLastCreated] = useState<ClientRecord | null>(null);
+
+  // Auto-expand Deal & Payment Details when status is Proposal Sent or Accepted
+  useEffect(() => {
+    if (status === "Proposal Sent" || status === "Accepted") {
+      setShowDealSection(true);
+    }
+  }, [status]);
+
+  const resetForm = () => {
+    setClientName("");
+    setClientEmail("");
+    setCompanyName("");
+    setDemoAppSent("Northstar-HR");
+    setDateSent(getTodayIso());
+    setStatus("Sent");
+    setNotes("");
+    setPlanScope("");
+    setDealValueUsd("");
+    setPaymentSplit("");
+    setMonthlyRetainerUsd("");
+    setPaymentStatus("Unpaid");
+    setPdfFile(null);
+    setShowDealSection(false);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!companyName.trim() || !clientName.trim()) {
+      onNotify("Company Name and Client Name are required.", "error");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const payload: ClientCreatePayload = {
+        client_name: clientName.trim(),
+        client_email: clientEmail.trim(),
+        company_name: companyName.trim(),
+        demo_app_sent: demoAppSent,
+        date_sent: dateSent || getTodayIso(),
+        status,
+        notes: notes.trim(),
+        plan_scope: planScope.trim(),
+        deal_value_usd: dealValueUsd.trim() ? Number(dealValueUsd) : null,
+        payment_split: paymentSplit.trim(),
+        monthly_retainer_usd: monthlyRetainerUsd.trim()
+          ? Number(monthlyRetainerUsd)
+          : null,
+        payment_status: paymentStatus,
+      };
+
+      let created = await createClient(payload);
+
+      if (pdfFile) {
+        created = await uploadClientPdf(created.id, pdfFile);
+      }
+
+      onClientCreated(created);
+      setLastCreated(created);
+      onNotify(`Logged ${created.company_name}`, "success");
+      resetForm();
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Failed to log client.",
+        "error"
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const isDealStatus = status === "Proposal Sent" || status === "Accepted";
+
+  return (
+    <div className="mx-auto max-w-3xl">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+            Log New Client
+          </h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Fast, distraction-free outreach entry. Saved instantly to your local SQLite database.
+          </p>
+        </div>
+        {lastCreated && (
+          <button
+            type="button"
+            onClick={onGoToTable}
+            className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3.5 py-1.5 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-600/20 transition hover:bg-emerald-100"
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            Saved {lastCreated.company_name} — View in Table →
+          </button>
+        )}
+      </div>
+
+      <form
+        onSubmit={handleSubmit}
+        className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-card"
+      >
+        {/* Core Outreach Fields */}
+        <div className="space-y-5 p-6 sm:p-8">
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <div>
+              <label htmlFor="company-name" className="label-apple">
+                Company Name <span className="text-rose-500">*</span>
+              </label>
+              <input
+                id="company-name"
+                type="text"
+                required
+                autoFocus
+                value={companyName}
+                onChange={(e) => setCompanyName(e.target.value)}
+                placeholder="e.g. Acme Staffing LLC"
+                className="input-apple"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="client-name" className="label-apple">
+                Client Name <span className="text-rose-500">*</span>
+              </label>
+              <input
+                id="client-name"
+                type="text"
+                required
+                value={clientName}
+                onChange={(e) => setClientName(e.target.value)}
+                placeholder="e.g. Sarah Jenkins"
+                className="input-apple"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <div>
+              <label htmlFor="client-email" className="label-apple">
+                Client Email
+              </label>
+              <input
+                id="client-email"
+                type="email"
+                value={clientEmail}
+                onChange={(e) => setClientEmail(e.target.value)}
+                placeholder="sarah@acmestaffing.com"
+                className="input-apple"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="demo-app" className="label-apple">
+                Demo App Sent
+              </label>
+              <select
+                id="demo-app"
+                value={demoAppSent}
+                onChange={(e) => setDemoAppSent(e.target.value as DemoAppOption)}
+                className="input-apple"
+              >
+                {DEMO_APP_OPTIONS.map((app) => (
+                  <option key={app} value={app}>
+                    {app}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <div>
+              <label htmlFor="date-sent" className="label-apple">
+                Date Sent / Logged
+              </label>
+              <input
+                id="date-sent"
+                type="date"
+                required
+                value={dateSent}
+                onChange={(e) => setDateSent(e.target.value)}
+                className="input-apple"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="status" className="label-apple">
+                Current Status
+              </label>
+              <select
+                id="status"
+                value={status}
+                onChange={(e) => setStatus(e.target.value as ClientStatus)}
+                className="input-apple"
+              >
+                {CLIENT_STATUS_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="notes" className="label-apple">
+              Follow-up / Notes
+            </label>
+            <textarea
+              id="notes"
+              rows={3}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Key context, LinkedIn/email thread details, or next follow-up angle..."
+              className="input-apple resize-y"
+            />
+          </div>
+        </div>
+
+        {/* Conditional Deal & Payment Details */}
+        <div className="border-t border-slate-100 bg-slate-50/50">
+          <button
+            type="button"
+            onClick={() => setShowDealSection((prev) => !prev)}
+            className="flex w-full items-center justify-between px-6 py-4 text-left transition hover:bg-slate-100/60 sm:px-8"
+          >
+            <div className="flex items-center gap-2.5">
+              <div
+                className={`flex h-8 w-8 items-center justify-center rounded-xl ${
+                  isDealStatus
+                    ? "bg-blue-100 text-blue-700"
+                    : "bg-slate-200/70 text-slate-600"
+                }`}
+              >
+                <Briefcase className="h-4 w-4" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-slate-900">
+                    Deal & Payment Details
+                  </span>
+                  {isDealStatus && (
+                    <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 ring-1 ring-inset ring-blue-600/15">
+                      Auto-expanded
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-500">
+                  Plan/scope, deal value, payment split, retainer, and PDF proposal/agreement
+                </p>
+              </div>
+            </div>
+            {showDealSection ? (
+              <ChevronUp className="h-4 w-4 text-slate-400" />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-slate-400" />
+            )}
+          </button>
+
+          {showDealSection && (
+            <div className="space-y-5 border-t border-slate-100 bg-white px-6 py-6 sm:px-8">
+              <div>
+                <label htmlFor="plan-scope" className="label-apple">
+                  Plan / Scope Given
+                </label>
+                <input
+                  id="plan-scope"
+                  type="text"
+                  value={planScope}
+                  onChange={(e) => setPlanScope(e.target.value)}
+                  placeholder="e.g. White-Label Tier 1, Custom Portal Tier 2, or custom deliverables"
+                  className="input-apple"
+                />
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {PLAN_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setPlanScope(preset)}
+                      className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                    >
+                      + {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="deal-value" className="label-apple">
+                    Total Deal Value (USD)
+                  </label>
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-slate-400">
+                      $
+                    </span>
+                    <input
+                      id="deal-value"
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={dealValueUsd}
+                      onChange={(e) => setDealValueUsd(e.target.value)}
+                      placeholder="5000"
+                      className="input-apple pl-7"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="payment-split" className="label-apple">
+                    Payment Split
+                  </label>
+                  <input
+                    id="payment-split"
+                    type="text"
+                    value={paymentSplit}
+                    onChange={(e) => setPaymentSplit(e.target.value)}
+                    placeholder="e.g. 40/30/30"
+                    className="input-apple"
+                  />
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {SPLIT_PRESETS.map((split) => (
+                      <button
+                        key={split}
+                        type="button"
+                        onClick={() => setPaymentSplit(split)}
+                        className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                      >
+                        {split}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="retainer" className="label-apple">
+                    Monthly Retainer (USD)
+                  </label>
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-slate-400">
+                      $
+                    </span>
+                    <input
+                      id="retainer"
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={monthlyRetainerUsd}
+                      onChange={(e) => setMonthlyRetainerUsd(e.target.value)}
+                      placeholder="500"
+                      className="input-apple pl-7"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="payment-status" className="label-apple">
+                    Payment Status
+                  </label>
+                  <select
+                    id="payment-status"
+                    value={paymentStatus}
+                    onChange={(e) =>
+                      setPaymentStatus(e.target.value as PaymentStatus)
+                    }
+                    className="input-apple"
+                  >
+                    {PAYMENT_STATUS_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <span className="label-apple">Proposal / Agreement PDF</span>
+                <PdfDropzone
+                  selectedFile={pdfFile}
+                  onSelectFile={setPdfFile}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Footer Actions */}
+        <div className="flex items-center justify-between gap-3 border-t border-slate-100 bg-slate-50/70 px-6 py-4 sm:px-8">
+          <button
+            type="button"
+            onClick={resetForm}
+            className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium text-slate-600 transition hover:bg-slate-200/70 hover:text-slate-900"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Clear Form
+          </button>
+
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-slate-800 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Plus className="h-4 w-4" />
+            {isSubmitting ? "Saving..." : "Log Client"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};

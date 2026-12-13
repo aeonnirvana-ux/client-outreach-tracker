@@ -1,0 +1,82 @@
+import { ClientCreatePayload, ClientRecord, ClientUpdatePayload } from "./types";
+
+async function parseError(res: Response): Promise<string> {
+  try {
+    const data = await res.json();
+    if (typeof data?.detail === "string") return data.detail;
+    if (Array.isArray(data?.detail)) {
+      return data.detail.map((item: { msg?: string }) => item.msg || "Validation error").join(", ");
+    }
+  } catch {
+    // ignore
+  }
+  return `Request failed (${res.status})`;
+}
+
+export async function fetchClients(): Promise<ClientRecord[]> {
+  const res = await fetch("/api/clients");
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function createClient(payload: ClientCreatePayload): Promise<ClientRecord> {
+  const res = await fetch("/api/clients", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function updateClient(
+  id: number,
+  payload: ClientUpdatePayload
+): Promise<ClientRecord> {
+  const res = await fetch(`/api/clients/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function deleteClient(id: number): Promise<void> {
+  const res = await fetch(`/api/clients/${id}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+}
+
+export async function uploadClientPdf(id: number, file: File): Promise<ClientRecord> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(`/api/clients/${id}/pdf`, {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function deleteClientPdf(id: number): Promise<ClientRecord> {
+  const res = await fetch(`/api/clients/${id}/pdf`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export function getPdfPreviewUrl(id: number, cacheBust?: string | null): string {
+  const suffix = cacheBust ? `?v=${encodeURIComponent(cacheBust)}` : "";
+  return `/api/clients/${id}/pdf${suffix}`;
+}
+
+export function getPdfDownloadUrl(id: number): string {
+  return `/api/clients/${id}/pdf?download=1`;
+}
+
+export function getExportCsvUrl(): string {
+  return "/api/export/csv";
+}

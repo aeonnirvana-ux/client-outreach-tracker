@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+from typing import Literal, Optional
+from pydantic import BaseModel, Field
+
+DemoAppOption = Literal[
+    "Northstar-HR",
+    "Kestrel HR",
+    "Both (US + India)",
+    "Health Tracker",
+    "Other",
+]
+
+ClientStatus = Literal[
+    "Drafted",
+    "Sent",
+    "Followed Up",
+    "Replied",
+    "Demo Booked",
+    "Proposal Sent",
+    "Accepted",
+    "Declined",
+]
+
+PaymentStatus = Literal[
+    "Unpaid",
+    "Deposit Paid",
+    "Partially Paid",
+    "Paid in Full",
+]
+
+
+class ClientCreate(BaseModel):
+    client_name: str = Field(..., min_length=1, max_length=200)
+    client_email: str = Field(default="", max_length=254)
+    company_name: str = Field(..., min_length=1, max_length=200)
+    demo_app_sent: DemoAppOption = "Northstar-HR"
+    date_sent: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    status: ClientStatus = "Sent"
+    notes: str = Field(default="", max_length=5000)
+    plan_scope: str = Field(default="", max_length=2000)
+    deal_value_usd: Optional[float] = Field(default=None, ge=0)
+    payment_split: str = Field(default="", max_length=200)
+    monthly_retainer_usd: Optional[float] = Field(default=None, ge=0)
+    payment_status: PaymentStatus = "Unpaid"
+
+
+class ClientUpdate(BaseModel):
+    client_name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    client_email: Optional[str] = Field(default=None, max_length=254)
+    company_name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    demo_app_sent: Optional[DemoAppOption] = None
+    date_sent: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    status: Optional[ClientStatus] = None
+    notes: Optional[str] = Field(default=None, max_length=5000)
+    plan_scope: Optional[str] = Field(default=None, max_length=2000)
+    deal_value_usd: Optional[float] = Field(default=None, ge=0)
+    payment_split: Optional[str] = Field(default=None, max_length=200)
+    monthly_retainer_usd: Optional[float] = Field(default=None, ge=0)
+    payment_status: Optional[PaymentStatus] = None
+
+
+class ClientOut(BaseModel):
+    id: int
+    client_name: str
+    client_email: str
+    company_name: str
+    demo_app_sent: str
+    date_sent: str
+    status: str
+    notes: str
+    plan_scope: str
+    deal_value_usd: Optional[float]
+    payment_split: str
+    monthly_retainer_usd: Optional[float]
+    payment_status: str
+    pdf_filename: Optional[str]
+    pdf_original_name: Optional[str]
+    pdf_uploaded_at: Optional[str]
+    created_at: str
+    updated_at: str

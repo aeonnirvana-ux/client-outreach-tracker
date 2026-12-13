@@ -1,0 +1,330 @@
+from __future__ import annotations
+
+import csv
+import io
+import re
+import uuid
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Any, List, Optional
+
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from database import PDF_UPLOAD_DIR, PROJECT_ROOT, get_connection, init_db, row_to_dict
+from schemas import ClientCreate, ClientOut, ClientUpdate
+
+app = FastAPI(title="Client Outreach & Deal Tracker", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+AWAITING_STATUSES = {"Sent", "Followed Up", "Proposal Sent"}
+
+
+@app.on_event("startup")
+def on_startup() -> None:
+    init_db()
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _sanitize_filename(name: str) -> str:
+    base = Path(name).name
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("._")
+    if not cleaned:
+        cleaned = "document.pdf"
+    if not cleaned.lower().endswith(".pdf"):
+        cleaned = f"{cleaned}.pdf"
+    return cleaned[:120]
+
+
+def _delete_pdf_file(filename: Optional[str]) -> None:
+    if not filename:
+        return
+    target = (PDF_UPLOAD_DIR / filename).resolve()
+    if target.parent == PDF_UPLOAD_DIR.resolve() and target.exists():
+        try:
+            target.unlink()
+        except OSError:
+            pass
+
+
+def _compute_days_without_reply(date_sent: str, status: str) -> Optional[int]:
+    if status not in AWAITING_STATUSES:
+        return None
+    try:
+        sent_dt = date.fromisoformat(date_sent)
+    except ValueError:
+        return None
+    delta = (date.today() - sent_dt).days
+    return max(0, delta)
+
+
+def _get_client_or_404(client_id: int) -> dict[str, Any]:
+    with get_connection() as conn:
+        row = conn.execute("SELECT * FROM clients WHERE id = ?", (client_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Client not found")
+    return row_to_dict(row)
+
+
+@app.get("/api/health")
+def health_check() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.get("/api/clients", response_model=List[ClientOut])
+def list_clients() -> List[dict[str, Any]]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM clients ORDER BY date_sent DESC, id DESC"
+        ).fetchall()
+    return [row_to_dict(r) for r in rows]
+
+
+@app.post("/api/clients", response_model=ClientOut, status_code=201)
+def create_client(payload: ClientCreate) -> dict[str, Any]:
+    now = _utc_now_iso()
+    with get_connection() as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO clients (
+                client_name, client_email, company_name, demo_app_sent,
+                date_sent, status, notes, plan_scope, deal_value_usd,
+                payment_split, monthly_retainer_usd, payment_status,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                payload.client_name.strip(),
+                payload.client_email.strip(),
+                payload.company_name.strip(),
+                payload.demo_app_sent,
+                payload.date_sent,
+                payload.status,
+                payload.notes.strip(),
+                payload.plan_scope.strip(),
+                payload.deal_value_usd,
+                payload.payment_split.strip(),
+                payload.monthly_retainer_usd,
+                payload.payment_status,
+                now,
+                now,
+            ),
+        )
+        client_id = cursor.lastrowid
+        conn.commit()
+        row = conn.execute("SELECT * FROM clients WHERE id = ?", (client_id,)).fetchone()
+    return row_to_dict(row)
+
+
+@app.get("/api/clients/{client_id}", response_model=ClientOut)
+def get_client(client_id: int) -> dict[str, Any]:
+    return _get_client_or_404(client_id)
+
+
+@app.patch("/api/clients/{client_id}", response_model=ClientOut)
+def update_client(client_id: int, payload: ClientUpdate) -> dict[str, Any]:
+    _get_client_or_404(client_id)
+    updates = payload.model_dump(exclude_unset=True)
+    if not updates:
+        return _get_client_or_404(client_id)
+
+    for key in ("client_name", "client_email", "company_name", "notes", "plan_scope", "payment_split"):
+        if key in updates and isinstance(updates[key], str):
+            updates[key] = updates[key].strip()
+
+    updates["updated_at"] = _utc_now_iso()
+    columns = ", ".join(f"{col} = ?" for col in updates.keys())
+    values = list(updates.values()) + [client_id]
+
+    with get_connection() as conn:
+        conn.execute(f"UPDATE clients SET {columns} WHERE id = ?", values)
+        conn.commit()
+        row = conn.execute("SELECT * FROM clients WHERE id = ?", (client_id,)).fetchone()
+    return row_to_dict(row)
+
+
+@app.delete("/api/clients/{client_id}", status_code=204, response_class=Response)
+def delete_client(client_id: int) -> Response:
+    existing = _get_client_or_404(client_id)
+    _delete_pdf_file(existing.get("pdf_filename"))
+    with get_connection() as conn:
+        conn.execute("DELETE FROM clients WHERE id = ?", (client_id,))
+        conn.commit()
+    return Response(status_code=204)
+
+
+@app.post("/api/clients/{client_id}/pdf", response_model=ClientOut)
+async def upload_client_pdf(client_id: int, file: UploadFile = File(...)) -> dict[str, Any]:
+    existing = _get_client_or_404(client_id)
+    original_name = file.filename or "document.pdf"
+
+    if not original_name.lower().endswith(".pdf") and file.content_type != "application/pdf":
+        raise HTTPException(status_code=400, detail="Only PDF files are supported.")
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(content) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="PDF exceeds 25 MB limit.")
+    if not content[:5].startswith(b"%PDF-"):
+        raise HTTPException(status_code=400, detail="File is not a valid PDF document.")
+
+    safe_company = re.sub(r"[^A-Za-z0-9]+", "_", existing["company_name"]).strip("_")[:30] or "client"
+    safe_original = _sanitize_filename(original_name)
+    stored_name = f"{client_id}_{safe_company}_{uuid.uuid4().hex[:8]}_{safe_original}"
+    PDF_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    target_path = PDF_UPLOAD_DIR / stored_name
+    target_path.write_bytes(content)
+
+    # Remove old PDF after writing new one
+    _delete_pdf_file(existing.get("pdf_filename"))
+
+    now = _utc_now_iso()
+    with get_connection() as conn:
+        conn.execute(
+            """
+            UPDATE clients
+            SET pdf_filename = ?, pdf_original_name = ?, pdf_uploaded_at = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (stored_name, original_name, now, now, client_id),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM clients WHERE id = ?", (client_id,)).fetchone()
+    return row_to_dict(row)
+
+
+@app.get("/api/clients/{client_id}/pdf")
+def get_client_pdf(client_id: int, download: bool = Query(default=False)) -> FileResponse:
+    existing = _get_client_or_404(client_id)
+    pdf_filename = existing.get("pdf_filename")
+    if not pdf_filename:
+        raise HTTPException(status_code=404, detail="No PDF attached to this client.")
+
+    target_path = (PDF_UPLOAD_DIR / pdf_filename).resolve()
+    if target_path.parent != PDF_UPLOAD_DIR.resolve() or not target_path.exists():
+        raise HTTPException(status_code=404, detail="PDF file not found on disk.")
+
+    display_name = existing.get("pdf_original_name") or pdf_filename
+    disposition = "attachment" if download else "inline"
+    return FileResponse(
+        path=target_path,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'{disposition}; filename="{display_name}"'},
+    )
+
+
+@app.delete("/api/clients/{client_id}/pdf", response_model=ClientOut)
+def delete_client_pdf(client_id: int) -> dict[str, Any]:
+    existing = _get_client_or_404(client_id)
+    _delete_pdf_file(existing.get("pdf_filename"))
+    now = _utc_now_iso()
+    with get_connection() as conn:
+        conn.execute(
+            """
+            UPDATE clients
+            SET pdf_filename = NULL, pdf_original_name = NULL, pdf_uploaded_at = NULL, updated_at = ?
+            WHERE id = ?
+            """,
+            (now, client_id),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM clients WHERE id = ?", (client_id,)).fetchone()
+    return row_to_dict(row)
+
+
+@app.get("/api/export/csv")
+def export_clients_csv() -> StreamingResponse:
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM clients ORDER BY date_sent DESC, id DESC"
+        ).fetchall()
+
+    buffer = io.StringIO()
+    # UTF-8 BOM so Excel on Windows opens special characters cleanly
+    buffer.write("\ufeff")
+    writer = csv.writer(buffer)
+    writer.writerow(
+        [
+            "ID",
+            "Company Name",
+            "Client Name",
+            "Client Email",
+            "Demo App Sent",
+            "Date Sent",
+            "Days Without Reply",
+            "Status",
+            "Plan / Scope",
+            "Deal Value (USD)",
+            "Payment Split",
+            "Monthly Retainer (USD)",
+            "Payment Status",
+            "PDF Attachment",
+            "Notes",
+        ]
+    )
+
+    for row in rows:
+        item = row_to_dict(row)
+        days = _compute_days_without_reply(item["date_sent"], item["status"])
+        writer.writerow(
+            [
+                item["id"],
+                item["company_name"],
+                item["client_name"],
+                item["client_email"],
+                item["demo_app_sent"],
+                item["date_sent"],
+                "" if days is None else days,
+                item["status"],
+                item["plan_scope"],
+                "" if item["deal_value_usd"] is None else item["deal_value_usd"],
+                item["payment_split"],
+                "" if item["monthly_retainer_usd"] is None else item["monthly_retainer_usd"],
+                item["payment_status"],
+                item["pdf_original_name"] or "",
+                item["notes"],
+            ]
+        )
+
+    buffer.seek(0)
+    filename = f"client_outreach_{date.today().isoformat()}.csv"
+    return StreamingResponse(
+        iter([buffer.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+# Serve built frontend in production / single-process launch
+FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
+if FRONTEND_DIST.exists():
+    assets_dir = FRONTEND_DIST / "assets"
+    if assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+    @app.get("/{full_path:path}")
+    def serve_spa(full_path: str) -> FileResponse:
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="API endpoint not found")
+        candidate = (FRONTEND_DIST / full_path).resolve()
+        if full_path and candidate.is_file() and str(candidate).startswith(str(FRONTEND_DIST.resolve())):
+            return FileResponse(candidate)
+        return FileResponse(FRONTEND_DIST / "index.html")
