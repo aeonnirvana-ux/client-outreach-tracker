@@ -8,7 +8,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { BatchRecord, ClientRecord } from "./types";
-import { createBatch, fetchBatches, fetchClients } from "./api";
+import { createBatch, fetchBatches, fetchClients, updateClient } from "./api";
+import { isScheduledTimeDue } from "./utils";
 import { LogClientPage } from "./components/LogClientPage";
 import { MasterTablePage } from "./components/MasterTablePage";
 import { BatchesPage } from "./components/BatchesPage";
@@ -112,6 +113,37 @@ export const App: React.FC = () => {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  // Live check every 30s: auto-promote "Scheduled" clients to "Sent" once their date & time hits
+  useEffect(() => {
+    const checkDue = async () => {
+      const due = clients.filter(
+        (c) =>
+          c.status === "Scheduled" &&
+          c.scheduled_email_date &&
+          isScheduledTimeDue(c.scheduled_email_date, c.scheduled_email_time)
+      );
+      if (due.length === 0) return;
+
+      for (const client of due) {
+        try {
+          const updated = await updateClient(client.id, {
+            status: "Sent",
+            date_sent: client.scheduled_email_date!,
+          });
+          setClients((prev) =>
+            prev.map((item) => (item.id === updated.id ? updated : item))
+          );
+          notify(`${updated.company_name} scheduled email time hit → Sent`, "success");
+        } catch {
+          // ignore transient error; next poll or backend fetch will catch it
+        }
+      }
+    };
+
+    const timer = window.setInterval(checkDue, 30000);
+    return () => window.clearInterval(timer);
+  }, [clients, notify]);
 
   const handleCreateBatch = async (name: string) => {
     try {

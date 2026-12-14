@@ -18,6 +18,7 @@ WHITE = "FFFFFF"
 
 STATUS_STYLES: dict[str, tuple[str, str]] = {
     "Drafted": ("F1F5F9", "475569"),
+    "Scheduled": ("EDE9FE", "6D28D9"),
     "Sent": ("DBEAFE", "1D4ED8"),
     "Followed Up": ("FEF3C7", "B45309"),
     "Replied": ("CFFAFE", "0E7490"),

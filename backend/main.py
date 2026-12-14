@@ -4,11 +4,11 @@ import csv
 import io
 import re
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, List, Optional
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -23,7 +23,9 @@ from schemas import (
     ClientCreate,
     ClientOut,
     ClientUpdate,
+    GmailSyncPayload,
 )
+from gmail_sync import build_apps_script
 from sheets_export import build_styled_sheets_workbook
 
 app = FastAPI(title="Client Outreach & Deal Tracker", version="1.0.0")
@@ -42,6 +44,7 @@ app.add_middleware(
 )
 
 AWAITING_STATUSES = {"Sent", "Followed Up", "Proposal Sent"}
+PROTECTED_DEAL_STATUSES = {"Demo Booked", "Proposal Sent", "Accepted", "Declined"}
 
 
 @app.on_event("startup")
@@ -135,6 +138,161 @@ def health_check() -> dict[str, str]:
     return {"status": "ok"}
 
 
+# ── Gmail Auto-Sync API ──────────────────────────────────────────────────────
+
+def _get_setting(conn, key: str, default: str = "") -> str:
+    row = conn.execute(
+        "SELECT value FROM app_settings WHERE key = ?", (key,)
+    ).fetchone()
+    return str(row["value"]) if row is not None else default
+
+
+def _set_setting(conn, key: str, value: str) -> None:
+    conn.execute(
+        """
+        INSERT INTO app_settings (key, value) VALUES (?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+        """,
+        (key, value),
+    )
+
+
+def _verify_sync_token(x_sync_token: Optional[str]) -> None:
+    with get_connection() as conn:
+        expected = _get_setting(conn, "gmail_sync_token")
+    if not expected or not x_sync_token or x_sync_token != expected:
+        raise HTTPException(status_code=401, detail="Invalid Gmail sync token.")
+
+
+@app.get("/api/gmail/config")
+def get_gmail_sync_config(request: Request) -> dict[str, Any]:
+    with get_connection() as conn:
+        token = _get_setting(conn, "gmail_sync_token")
+        last_sync_at = _get_setting(conn, "gmail_last_sync_at") or None
+        last_sync_summary = _get_setting(conn, "gmail_last_sync_summary") or None
+
+    base_url = str(request.base_url).rstrip("/")
+    if "up.railway.app" in base_url and base_url.startswith("http://"):
+        base_url = "https://" + base_url[len("http://"):]
+
+    return {
+        "gmail_account": "aeonnirvana@gmail.com",
+        "connected": bool(last_sync_at),
+        "last_sync_at": last_sync_at,
+        "last_sync_summary": last_sync_summary,
+        "script_code": build_apps_script(base_url, token),
+    }
+
+
+@app.get("/api/gmail/targets")
+def get_gmail_sync_targets(
+    x_sync_token: Optional[str] = Header(default=None),
+) -> List[dict[str, Any]]:
+    _verify_sync_token(x_sync_token)
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, company_name, client_name, client_email, status
+            FROM clients
+            WHERE client_email IS NOT NULL AND TRIM(client_email) != ''
+            ORDER BY id ASC
+            """
+        ).fetchall()
+    return [row_to_dict(r) for r in rows]
+
+
+@app.post("/api/gmail/sync")
+def apply_gmail_sync(
+    payload: GmailSyncPayload,
+    x_sync_token: Optional[str] = Header(default=None),
+) -> dict[str, Any]:
+    _verify_sync_token(x_sync_token)
+    now = _utc_now_iso()
+    counts = {"replied": 0, "sent": 0, "scheduled": 0, "drafted": 0, "updated": 0}
+
+    with get_connection() as conn:
+        for item in payload.items:
+            row = conn.execute(
+                "SELECT id, status, date_sent FROM clients WHERE id = ?",
+                (item.client_id,),
+            ).fetchone()
+            if row is None:
+                continue
+
+            current_status = row["status"]
+            new_status = current_status
+            new_date_sent = row["date_sent"]
+            new_sched_date = item.scheduled_date
+            new_sched_time = item.scheduled_time
+
+            if item.gmail_state == "Replied":
+                counts["replied"] += 1
+                if current_status not in PROTECTED_DEAL_STATUSES:
+                    new_status = "Replied"
+            elif item.gmail_state == "Followed Up":
+                counts["sent"] += 1
+                if current_status not in PROTECTED_DEAL_STATUSES:
+                    new_status = "Followed Up"
+                if item.sent_at and len(item.sent_at) >= 10:
+                    new_date_sent = item.sent_at[:10]
+            elif item.gmail_state == "Sent":
+                counts["sent"] += 1
+                if current_status not in PROTECTED_DEAL_STATUSES:
+                    new_status = "Sent"
+                if item.sent_at and len(item.sent_at) >= 10:
+                    new_date_sent = item.sent_at[:10]
+            elif item.gmail_state == "Scheduled":
+                counts["scheduled"] += 1
+                if current_status not in PROTECTED_DEAL_STATUSES:
+                    new_status = "Scheduled"
+            elif item.gmail_state == "Drafted":
+                counts["drafted"] += 1
+                if current_status not in PROTECTED_DEAL_STATUSES:
+                    new_status = "Drafted"
+
+            if item.gmail_state != "None":
+                counts["updated"] += 1
+                conn.execute(
+                    """
+                    UPDATE clients
+                    SET status = ?,
+                        date_sent = ?,
+                        scheduled_email_date = ?,
+                        scheduled_email_time = ?,
+                        email_sent_at = COALESCE(?, email_sent_at),
+                        email_replied_at = COALESCE(?, email_replied_at),
+                        gmail_sync_status = ?,
+                        gmail_last_synced_at = ?,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        new_status,
+                        new_date_sent,
+                        new_sched_date,
+                        new_sched_time,
+                        item.sent_at,
+                        item.replied_at,
+                        item.gmail_state,
+                        now,
+                        now,
+                        item.client_id,
+                    ),
+                )
+
+        summary = (
+            f"Checked {len(payload.items)} · "
+            f"{counts['scheduled']} scheduled · "
+            f"{counts['sent']} sent · "
+            f"{counts['replied']} replied"
+        )
+        _set_setting(conn, "gmail_last_sync_at", now)
+        _set_setting(conn, "gmail_last_sync_summary", summary)
+        conn.commit()
+
+    return {"ok": True, "synced_at": now, "summary": summary, **counts}
+
+
 # ── Batches API ──────────────────────────────────────────────────────────────
 
 @app.get("/api/batches", response_model=List[BatchOut])
@@ -218,9 +376,57 @@ def delete_batch(batch_id: int) -> Response:
 
 # ── Clients API ──────────────────────────────────────────────────────────────
 
+def _auto_promote_due_scheduled_emails(
+    conn, tz_offset_minutes: Optional[int] = None
+) -> None:
+    """Promote clients with status='Scheduled' to 'Sent' once their scheduled date & time hits."""
+    offset_mins = 330 if tz_offset_minutes is None else tz_offset_minutes
+    local_tz = timezone(timedelta(minutes=offset_mins))
+    now_local = datetime.now(local_tz).replace(tzinfo=None)
+    now_utc = _utc_now_iso()
+
+    rows = conn.execute(
+        """
+        SELECT id, scheduled_email_date, scheduled_email_time
+        FROM clients
+        WHERE status = 'Scheduled'
+          AND scheduled_email_date IS NOT NULL
+          AND TRIM(scheduled_email_date) != ''
+        """
+    ).fetchall()
+
+    for r in rows:
+        sched_date = r["scheduled_email_date"]
+        sched_time = (r["scheduled_email_time"] or "00:00").strip()
+        try:
+            sched_dt = datetime.strptime(f"{sched_date} {sched_time}", "%Y-%m-%d %H:%M")
+        except ValueError:
+            try:
+                sched_dt = datetime.strptime(sched_date, "%Y-%m-%d")
+            except ValueError:
+                continue
+
+        if now_local >= sched_dt:
+            conn.execute(
+                """
+                UPDATE clients
+                SET status = 'Sent',
+                    date_sent = ?,
+                    email_sent_at = COALESCE(email_sent_at, ?),
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (sched_date, now_utc, now_utc, r["id"]),
+            )
+    conn.commit()
+
+
 @app.get("/api/clients", response_model=List[ClientOut])
-def list_clients() -> List[dict[str, Any]]:
+def list_clients(
+    tz_offset: Optional[int] = Query(default=None),
+) -> List[dict[str, Any]]:
     with get_connection() as conn:
+        _auto_promote_due_scheduled_emails(conn, tz_offset)
         rows = conn.execute(
             f"{CLIENT_SELECT_SQL} ORDER BY c.date_sent DESC, c.id DESC"
         ).fetchall()
@@ -247,8 +453,8 @@ def create_client(payload: ClientCreate) -> dict[str, Any]:
                 client_name, client_email, cc_email, bcc_email, company_name, demo_app_sent,
                 date_sent, status, notes, plan_scope, deal_value_usd,
                 payment_split, monthly_retainer_usd, payment_status,
-                scheduled_email_date, batch_id, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                scheduled_email_date, scheduled_email_time, batch_id, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 payload.client_name.strip(),
@@ -266,6 +472,7 @@ def create_client(payload: ClientCreate) -> dict[str, Any]:
                 payload.monthly_retainer_usd,
                 payload.payment_status,
                 payload.scheduled_email_date,
+                payload.scheduled_email_time,
                 target_batch_id,
                 now,
                 now,

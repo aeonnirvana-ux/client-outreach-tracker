@@ -10,6 +10,7 @@ export type DemoAppOption = (typeof DEMO_APP_OPTIONS)[number];
 
 export const CLIENT_STATUS_OPTIONS = [
   "Drafted",
+  "Scheduled",
   "Sent",
   "Followed Up",
   "Replied",
@@ -50,6 +51,7 @@ export interface ClientRecord {
   pdf_original_name: string | null;
   pdf_uploaded_at: string | null;
   scheduled_email_date: string | null;
+  scheduled_email_time: string | null;
   batch_id: number | null;
   batch_name: string | null;
   created_at: string;
@@ -72,6 +74,7 @@ export interface ClientCreatePayload {
   monthly_retainer_usd: number | null;
   payment_status: PaymentStatus;
   scheduled_email_date: string | null;
+  scheduled_email_time: string | null;
   batch_id: number | null;
 }
 

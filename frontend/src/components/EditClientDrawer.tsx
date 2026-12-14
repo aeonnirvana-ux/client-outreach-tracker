@@ -11,7 +11,7 @@ import {
   PaymentStatus,
 } from "../types";
 import { deleteClientPdf, updateClient, uploadClientPdf } from "../api";
-import { getTomorrowIso } from "../utils";
+import { getTomorrowIso, isScheduledTimeDue } from "../utils";
 import { PdfDropzone } from "./PdfDropzone";
 
 interface EditClientDrawerProps {
@@ -40,6 +40,7 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
   const [batchId, setBatchId] = useState<number | null>(null);
   const [emailScheduled, setEmailScheduled] = useState(false);
   const [scheduledEmailDate, setScheduledEmailDate] = useState("");
+  const [scheduledEmailTime, setScheduledEmailTime] = useState("09:00");
   const [notes, setNotes] = useState("");
   const [planScope, setPlanScope] = useState("");
   const [dealValueUsd, setDealValueUsd] = useState("");
@@ -63,6 +64,7 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
     setBatchId(client.batch_id);
     setEmailScheduled(Boolean(client.scheduled_email_date));
     setScheduledEmailDate(client.scheduled_email_date || getTomorrowIso());
+    setScheduledEmailTime(client.scheduled_email_time || "09:00");
     setNotes(client.notes);
     setPlanScope(client.plan_scope);
     setDealValueUsd(
@@ -97,6 +99,12 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
     e.preventDefault();
     setIsSaving(true);
     try {
+      const isDueNow =
+        emailScheduled &&
+        scheduledEmailDate &&
+        status === "Scheduled" &&
+        isScheduledTimeDue(scheduledEmailDate, scheduledEmailTime);
+
       let updated = await updateClient(client.id, {
         company_name: companyName.trim(),
         client_name: clientName.trim(),
@@ -104,8 +112,8 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
         cc_email: ccEmail.trim(),
         bcc_email: bccEmail.trim(),
         demo_app_sent: demoAppSent,
-        date_sent: dateSent,
-        status,
+        date_sent: isDueNow ? scheduledEmailDate : dateSent,
+        status: isDueNow ? "Sent" : status,
         notes: notes.trim(),
         plan_scope: planScope.trim(),
         deal_value_usd: dealValueUsd.trim() ? Number(dealValueUsd) : null,
@@ -115,6 +123,10 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
           : null,
         payment_status: paymentStatus,
         scheduled_email_date: emailScheduled && scheduledEmailDate ? scheduledEmailDate : null,
+        scheduled_email_time:
+          emailScheduled && scheduledEmailDate && scheduledEmailTime
+            ? scheduledEmailTime
+            : null,
         batch_id: batchId,
       });
 
@@ -280,8 +292,18 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
                   onChange={(e) => {
                     const checked = e.target.checked;
                     setEmailScheduled(checked);
-                    if (checked && !scheduledEmailDate) {
-                      setScheduledEmailDate(getTomorrowIso());
+                    if (checked) {
+                      if (!scheduledEmailDate) {
+                        setScheduledEmailDate(getTomorrowIso());
+                      }
+                      if (!scheduledEmailTime) {
+                        setScheduledEmailTime("09:00");
+                      }
+                      if (status === "Drafted" || status === "Sent") {
+                        setStatus("Scheduled");
+                      }
+                    } else if (status === "Scheduled") {
+                      setStatus("Drafted");
                     }
                   }}
                   className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
@@ -293,13 +315,32 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
               </label>
 
               {emailScheduled && (
-                <input
-                  type="date"
-                  required={emailScheduled}
-                  value={scheduledEmailDate}
-                  onChange={(e) => setScheduledEmailDate(e.target.value)}
-                  className="rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="date"
+                    required={emailScheduled}
+                    value={scheduledEmailDate}
+                    onChange={(e) => {
+                      setScheduledEmailDate(e.target.value);
+                      if (e.target.value && (status === "Drafted" || status === "Sent")) {
+                        setStatus("Scheduled");
+                      }
+                    }}
+                    className="rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  />
+                  <input
+                    type="time"
+                    required={emailScheduled}
+                    value={scheduledEmailTime}
+                    onChange={(e) => {
+                      setScheduledEmailTime(e.target.value);
+                      if (status === "Drafted" || status === "Sent") {
+                        setStatus("Scheduled");
+                      }
+                    }}
+                    className="rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  />
+                </div>
               )}
             </div>
           </div>

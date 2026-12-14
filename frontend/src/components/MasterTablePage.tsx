@@ -43,12 +43,14 @@ import {
   computeKpis,
   formatCurrency,
   formatShortDate,
+  formatTime12h,
   getDaysWithoutReply,
   getDemoAppBadgeClasses,
   getPaymentStatusClasses,
   getStatusSelectClasses,
   getTodayIso,
   getTomorrowIso,
+  isScheduledTimeDue,
 } from "../utils";
 import { PdfPreviewModal } from "./PdfPreviewModal";
 import { EditClientDrawer } from "./EditClientDrawer";
@@ -116,6 +118,8 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
   const [editingClient, setEditingClient] = useState<ClientRecord | null>(null);
   const [uploadingClientId, setUploadingClientId] = useState<number | null>(null);
   const [schedulingClientId, setSchedulingClientId] = useState<number | null>(null);
+  const [schedDateDraft, setSchedDateDraft] = useState<string>("");
+  const [schedTimeDraft, setSchedTimeDraft] = useState<string>("09:00");
   const [showSheetsModal, setShowSheetsModal] = useState(false);
   const [showTabMenu, setShowTabMenu] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
@@ -216,19 +220,49 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
     }
   };
 
+  const startInlineSchedule = (client: ClientRecord) => {
+    setSchedulingClientId(client.id);
+    setSchedDateDraft(client.scheduled_email_date || getTomorrowIso());
+    setSchedTimeDraft(client.scheduled_email_time || "09:00");
+  };
+
   const handleInlineScheduleChange = async (
     client: ClientRecord,
-    newDate: string | null
+    newDate: string | null,
+    newTime: string | null = null
   ) => {
     try {
-      const updated = await updateClient(client.id, {
+      const payload: {
+        scheduled_email_date: string | null;
+        scheduled_email_time: string | null;
+        status?: ClientStatus;
+        date_sent?: string;
+      } = {
         scheduled_email_date: newDate,
-      });
+        scheduled_email_time: newDate ? newTime || "09:00" : null,
+      };
+
+      if (newDate) {
+        if (isScheduledTimeDue(newDate, newTime || "09:00")) {
+          if (client.status === "Drafted" || client.status === "Scheduled") {
+            payload.status = "Sent";
+            payload.date_sent = newDate;
+          }
+        } else if (client.status === "Drafted" || client.status === "Sent") {
+          payload.status = "Scheduled";
+        }
+      } else if (client.status === "Scheduled") {
+        payload.status = "Drafted";
+      }
+
+      const updated = await updateClient(client.id, payload);
       onClientUpdated(updated);
       setSchedulingClientId(null);
       onNotify(
         newDate
-          ? `${client.company_name} email scheduled for ${formatShortDate(newDate)}`
+          ? `${client.company_name} scheduled for ${formatShortDate(newDate)}${
+              newTime ? ` at ${formatTime12h(newTime)}` : ""
+            }`
           : `Cleared scheduled date for ${client.company_name}`,
         "success"
       );
@@ -811,24 +845,44 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
                         {formatShortDate(client.date_sent)}
                       </td>
 
-                      {/* Email Scheduled Date */}
+                      {/* Email Scheduled Date & Time */}
                       <td className="whitespace-nowrap px-3 py-3.5 align-top">
                         {schedulingClientId === client.id ? (
-                          <div className="flex items-center gap-1">
+                          <div className="flex flex-wrap items-center gap-1">
                             <input
                               type="date"
                               autoFocus
-                              defaultValue={client.scheduled_email_date || getTomorrowIso()}
-                              onChange={(e) => {
-                                if (e.target.value) {
-                                  handleInlineScheduleChange(client, e.target.value);
-                                }
-                              }}
+                              value={schedDateDraft}
+                              onChange={(e) => setSchedDateDraft(e.target.value)}
                               onKeyDown={(e) => {
                                 if (e.key === "Escape") setSchedulingClientId(null);
                               }}
                               className="rounded-lg border border-blue-400 bg-white px-2 py-1 text-xs text-slate-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                             />
+                            <input
+                              type="time"
+                              value={schedTimeDraft}
+                              onChange={(e) => setSchedTimeDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape") setSchedulingClientId(null);
+                              }}
+                              className="rounded-lg border border-blue-400 bg-white px-2 py-1 text-xs text-slate-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (schedDateDraft) {
+                                  handleInlineScheduleChange(
+                                    client,
+                                    schedDateDraft,
+                                    schedTimeDraft
+                                  );
+                                }
+                              }}
+                              className="rounded-lg bg-slate-900 px-2 py-1 text-[11px] font-medium text-white hover:bg-slate-800"
+                            >
+                              Save
+                            </button>
                             <button
                               type="button"
                               onClick={() => setSchedulingClientId(null)}
@@ -848,22 +902,24 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
                               : isPast
                               ? "bg-amber-50 text-amber-800 ring-amber-600/20"
                               : "bg-violet-50 text-violet-700 ring-violet-600/20";
+                            const timeLabel = formatTime12h(client.scheduled_email_time);
                             return (
                               <div className="inline-flex items-center gap-1">
                                 <button
                                   type="button"
-                                  onClick={() => setSchedulingClientId(client.id)}
+                                  onClick={() => startInlineSchedule(client)}
                                   className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset transition hover:opacity-80 ${badgeStyle}`}
-                                  title="Click to change scheduled date"
+                                  title="Click to change scheduled date & time"
                                 >
                                   <CalendarClock className="h-3 w-3" />
                                   {isToday
                                     ? `Today · ${formatShortDate(client.scheduled_email_date)}`
                                     : formatShortDate(client.scheduled_email_date)}
+                                  {timeLabel ? ` · ${timeLabel}` : ""}
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => handleInlineScheduleChange(client, null)}
+                                  onClick={() => handleInlineScheduleChange(client, null, null)}
                                   className="rounded-full p-0.5 text-slate-300 transition hover:bg-slate-100 hover:text-slate-600"
                                   title="Clear scheduled date"
                                 >
@@ -875,7 +931,7 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
                         ) : (
                           <button
                             type="button"
-                            onClick={() => setSchedulingClientId(client.id)}
+                            onClick={() => startInlineSchedule(client)}
                             className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-200 px-2 py-1 text-xs font-medium text-slate-400 transition hover:border-blue-300 hover:bg-blue-50/50 hover:text-blue-600"
                           >
                             <CalendarClock className="h-3 w-3" />

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -80,12 +81,35 @@ def init_db() -> None:
                 pdf_original_name TEXT,
                 pdf_uploaded_at TEXT,
                 scheduled_email_date TEXT,
+                scheduled_email_time TEXT,
+                email_sent_at TEXT,
+                email_replied_at TEXT,
+                gmail_sync_status TEXT,
+                gmail_last_synced_at TEXT,
                 batch_id INTEGER,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
             """
         )
+
+        # 3. App settings table (stores persistent Gmail sync token & last sync info)
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+            """
+        )
+        token_row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = 'gmail_sync_token'"
+        ).fetchone()
+        if token_row is None:
+            conn.execute(
+                "INSERT INTO app_settings (key, value) VALUES ('gmail_sync_token', ?)",
+                (secrets.token_urlsafe(24),),
+            )
 
         # Safe non-destructive migrations for existing SQLite databases
         existing_cols = {
@@ -94,6 +118,16 @@ def init_db() -> None:
         }
         if "scheduled_email_date" not in existing_cols:
             conn.execute("ALTER TABLE clients ADD COLUMN scheduled_email_date TEXT")
+        if "scheduled_email_time" not in existing_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN scheduled_email_time TEXT")
+        if "email_sent_at" not in existing_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN email_sent_at TEXT")
+        if "email_replied_at" not in existing_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN email_replied_at TEXT")
+        if "gmail_sync_status" not in existing_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN gmail_sync_status TEXT")
+        if "gmail_last_synced_at" not in existing_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN gmail_last_synced_at TEXT")
         if "batch_id" not in existing_cols:
             conn.execute("ALTER TABLE clients ADD COLUMN batch_id INTEGER")
         if "cc_email" not in existing_cols:

@@ -77,7 +77,8 @@ export async function bulkDeleteClients(clientIds: number[]): Promise<void> {
 }
 
 export async function fetchClients(): Promise<ClientRecord[]> {
-  const res = await fetch("/api/clients");
+  const tzOffset = -new Date().getTimezoneOffset();
+  const res = await fetch(`/api/clients?tz_offset=${tzOffset}`);
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }

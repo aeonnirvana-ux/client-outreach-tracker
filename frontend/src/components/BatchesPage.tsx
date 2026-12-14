@@ -23,6 +23,7 @@ import {
 import {
   formatCurrency,
   formatShortDate,
+  formatTime12h,
   getDaysWithoutReply,
   getDemoAppBadgeClasses,
   getStatusSelectClasses,
@@ -540,6 +541,9 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
                             <span className="inline-flex items-center gap-1 font-medium text-violet-700">
                               <CalendarClock className="h-3 w-3" />
                               Scheduled {formatShortDate(client.scheduled_email_date)}
+                              {client.scheduled_email_time
+                                ? ` · ${formatTime12h(client.scheduled_email_time)}`
+                                : ""}
                             </span>
                           )}
                           {days !== null && days >= 3 && (

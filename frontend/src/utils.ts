@@ -60,6 +60,31 @@ export function formatShortDate(isoDate: string): string {
   });
 }
 
+export function formatTime12h(time24: string | null | undefined): string {
+  if (!time24) return "";
+  const [hStr, mStr] = time24.split(":");
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (Number.isNaN(h) || Number.isNaN(m)) return time24;
+  const period = h >= 12 ? "PM" : "AM";
+  const hour12 = h % 12 === 0 ? 12 : h % 12;
+  return `${hour12}:${String(m).padStart(2, "0")} ${period}`;
+}
+
+export function isScheduledTimeDue(
+  dateStr: string | null | undefined,
+  timeStr: string | null | undefined
+): boolean {
+  if (!dateStr) return false;
+  const dParts = dateStr.split("-").map(Number);
+  if (dParts.length !== 3 || dParts.some(Number.isNaN)) return false;
+  const tParts = (timeStr || "00:00").split(":").map(Number);
+  const hh = Number.isNaN(tParts[0]) ? 0 : tParts[0];
+  const mm = Number.isNaN(tParts[1]) ? 0 : tParts[1];
+  const scheduled = new Date(dParts[0], dParts[1] - 1, dParts[2], hh, mm, 0, 0);
+  return Date.now() >= scheduled.getTime();
+}
+
 export function getDemoAppBadgeClasses(app: DemoAppOption): string {
   switch (app) {
     case "Northstar-HR":
@@ -79,6 +104,8 @@ export function getStatusSelectClasses(status: ClientStatus): string {
   switch (status) {
     case "Drafted":
       return "bg-slate-100 text-slate-700 border-slate-200";
+    case "Scheduled":
+      return "bg-violet-50 text-violet-800 border-violet-200/80";
     case "Sent":
       return "bg-blue-50 text-blue-700 border-blue-200/80";
     case "Followed Up":

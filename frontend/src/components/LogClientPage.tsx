@@ -22,7 +22,7 @@ import {
   PaymentStatus,
 } from "../types";
 import { createClient, uploadClientPdf } from "../api";
-import { getTodayIso, getTomorrowIso } from "../utils";
+import { getTodayIso, getTomorrowIso, isScheduledTimeDue } from "../utils";
 import { PdfDropzone } from "./PdfDropzone";
 
 interface LogClientPageProps {
@@ -63,6 +63,7 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
   const [status, setStatus] = useState<ClientStatus>("Sent");
   const [emailScheduled, setEmailScheduled] = useState(false);
   const [scheduledEmailDate, setScheduledEmailDate] = useState<string>(getTomorrowIso());
+  const [scheduledEmailTime, setScheduledEmailTime] = useState<string>("09:00");
   const [notes, setNotes] = useState("");
 
   // Deal & Payment Details
@@ -95,6 +96,7 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
     setStatus("Sent");
     setEmailScheduled(false);
     setScheduledEmailDate(getTomorrowIso());
+    setScheduledEmailTime("09:00");
     setNotes("");
     setPlanScope("");
     setDealValueUsd("");
@@ -114,6 +116,17 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
 
     setIsSubmitting(true);
     try {
+      const isDueNow =
+        emailScheduled &&
+        scheduledEmailDate &&
+        isScheduledTimeDue(scheduledEmailDate, scheduledEmailTime);
+
+      const effectiveStatus: ClientStatus = isDueNow
+        ? "Sent"
+        : emailScheduled && (status === "Drafted" || status === "Sent")
+        ? "Scheduled"
+        : status;
+
       const payload: ClientCreatePayload = {
         client_name: clientName.trim(),
         client_email: clientEmail.trim(),
@@ -121,8 +134,8 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
         bcc_email: bccEmail.trim(),
         company_name: companyName.trim(),
         demo_app_sent: demoAppSent,
-        date_sent: dateSent || getTodayIso(),
-        status,
+        date_sent: isDueNow ? scheduledEmailDate : dateSent || getTodayIso(),
+        status: effectiveStatus,
         notes: notes.trim(),
         plan_scope: planScope.trim(),
         deal_value_usd: dealValueUsd.trim() ? Number(dealValueUsd) : null,
@@ -132,6 +145,10 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
           : null,
         payment_status: paymentStatus,
         scheduled_email_date: emailScheduled && scheduledEmailDate ? scheduledEmailDate : null,
+        scheduled_email_time:
+          emailScheduled && scheduledEmailDate && scheduledEmailTime
+            ? scheduledEmailTime
+            : null,
         batch_id: selectedBatchId,
       };
 
@@ -375,8 +392,18 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
                   onChange={(e) => {
                     const checked = e.target.checked;
                     setEmailScheduled(checked);
-                    if (checked && !scheduledEmailDate) {
-                      setScheduledEmailDate(getTomorrowIso());
+                    if (checked) {
+                      if (!scheduledEmailDate) {
+                        setScheduledEmailDate(getTomorrowIso());
+                      }
+                      if (!scheduledEmailTime) {
+                        setScheduledEmailTime("09:00");
+                      }
+                      if (status === "Drafted" || status === "Sent") {
+                        setStatus("Scheduled");
+                      }
+                    } else if (status === "Scheduled") {
+                      setStatus("Drafted");
                     }
                   }}
                   className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
@@ -388,7 +415,7 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
               </label>
 
               {emailScheduled && (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <label
                     htmlFor="scheduled-email-date"
                     className="text-xs font-medium text-slate-500"
@@ -400,7 +427,26 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
                     type="date"
                     required={emailScheduled}
                     value={scheduledEmailDate}
-                    onChange={(e) => setScheduledEmailDate(e.target.value)}
+                    onChange={(e) => {
+                      setScheduledEmailDate(e.target.value);
+                      if (e.target.value && (status === "Drafted" || status === "Sent")) {
+                        setStatus("Scheduled");
+                      }
+                    }}
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-900 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-4 focus:ring-blue-500/10"
+                  />
+                  <input
+                    id="scheduled-email-time"
+                    aria-label="Scheduled email time"
+                    type="time"
+                    required={emailScheduled}
+                    value={scheduledEmailTime}
+                    onChange={(e) => {
+                      setScheduledEmailTime(e.target.value);
+                      if (status === "Drafted" || status === "Sent") {
+                        setStatus("Scheduled");
+                      }
+                    }}
                     className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-900 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-4 focus:ring-blue-500/10"
                   />
                 </div>

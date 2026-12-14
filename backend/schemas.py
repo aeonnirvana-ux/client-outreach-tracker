@@ -13,6 +13,7 @@ DemoAppOption = Literal[
 
 ClientStatus = Literal[
     "Drafted",
+    "Scheduled",
     "Sent",
     "Followed Up",
     "Replied",
@@ -46,9 +47,10 @@ class ClientCreate(BaseModel):
     monthly_retainer_usd: Optional[float] = Field(default=None, ge=0)
     payment_status: PaymentStatus = "Unpaid"
     scheduled_email_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    scheduled_email_time: Optional[str] = Field(default=None, pattern=r"^\d{2}:\d{2}$")
     batch_id: Optional[int] = None
 
-    @field_validator("scheduled_email_date", mode="before")
+    @field_validator("scheduled_email_date", "scheduled_email_time", mode="before")
     @classmethod
     def _empty_to_none(cls, v: object) -> object:
         if v == "":
@@ -72,9 +74,10 @@ class ClientUpdate(BaseModel):
     monthly_retainer_usd: Optional[float] = Field(default=None, ge=0)
     payment_status: Optional[PaymentStatus] = None
     scheduled_email_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    scheduled_email_time: Optional[str] = Field(default=None, pattern=r"^\d{2}:\d{2}$")
     batch_id: Optional[int] = None
 
-    @field_validator("scheduled_email_date", mode="before")
+    @field_validator("scheduled_email_date", "scheduled_email_time", mode="before")
     @classmethod
     def _empty_to_none(cls, v: object) -> object:
         if v == "":
@@ -102,6 +105,11 @@ class ClientOut(BaseModel):
     pdf_original_name: Optional[str]
     pdf_uploaded_at: Optional[str]
     scheduled_email_date: Optional[str] = None
+    scheduled_email_time: Optional[str] = None
+    email_sent_at: Optional[str] = None
+    email_replied_at: Optional[str] = None
+    gmail_sync_status: Optional[str] = None
+    gmail_last_synced_at: Optional[str] = None
     batch_id: Optional[int] = None
     batch_name: Optional[str] = None
     created_at: str
@@ -130,3 +138,16 @@ class BulkMoveRequest(BaseModel):
 
 class BulkDeleteRequest(BaseModel):
     client_ids: List[int] = Field(..., min_length=1)
+
+
+class GmailSyncItem(BaseModel):
+    client_id: int
+    gmail_state: Literal["Replied", "Followed Up", "Sent", "Scheduled", "Drafted", "None"]
+    sent_at: Optional[str] = None
+    replied_at: Optional[str] = None
+    scheduled_date: Optional[str] = None
+    scheduled_time: Optional[str] = None
+
+
+class GmailSyncPayload(BaseModel):
+    items: List[GmailSyncItem]
