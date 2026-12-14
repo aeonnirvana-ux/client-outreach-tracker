@@ -140,6 +140,14 @@ class BulkDeleteRequest(BaseModel):
     client_ids: List[int] = Field(..., min_length=1)
 
 
+class BulkUpdateItem(ClientUpdate):
+    id: int
+
+
+class BulkUpdateRequest(BaseModel):
+    items: List[BulkUpdateItem] = Field(..., min_length=1)
+
+
 class GmailSyncItem(BaseModel):
     client_id: int
     gmail_state: Literal["Replied", "Followed Up", "Sent", "Scheduled", "Drafted", "None"]

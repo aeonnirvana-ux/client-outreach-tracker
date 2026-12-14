@@ -20,6 +20,7 @@ from schemas import (
     BatchUpdate,
     BulkDeleteRequest,
     BulkMoveRequest,
+    BulkUpdateRequest,
     ClientCreate,
     ClientOut,
     ClientUpdate,
@@ -520,6 +521,45 @@ def bulk_delete_clients(payload: BulkDeleteRequest) -> Response:
         )
         conn.commit()
     return Response(status_code=204)
+
+
+@app.post("/api/clients/bulk-update", response_model=List[ClientOut])
+def bulk_update_clients(payload: BulkUpdateRequest) -> List[dict[str, Any]]:
+    now = _utc_now_iso()
+    updated_ids: List[int] = []
+    with get_connection() as conn:
+        for item in payload.items:
+            updates = item.model_dump(exclude_unset=True, exclude={"id"})
+            if not updates:
+                continue
+            for key in (
+                "client_name",
+                "client_email",
+                "cc_email",
+                "bcc_email",
+                "company_name",
+                "notes",
+                "plan_scope",
+                "payment_split",
+            ):
+                if key in updates and isinstance(updates[key], str):
+                    updates[key] = updates[key].strip()
+
+            updates["updated_at"] = now
+            columns = ", ".join(f"{col} = ?" for col in updates.keys())
+            values = list(updates.values()) + [item.id]
+            conn.execute(f"UPDATE clients SET {columns} WHERE id = ?", values)
+            updated_ids.append(item.id)
+
+        conn.commit()
+        if not updated_ids:
+            return []
+        placeholders = ",".join("?" for _ in updated_ids)
+        rows = conn.execute(
+            f"{CLIENT_SELECT_SQL} WHERE c.id IN ({placeholders})",
+            updated_ids,
+        ).fetchall()
+    return [row_to_dict(r) for r in rows]
 
 
 @app.get("/api/clients/{client_id}", response_model=ClientOut)

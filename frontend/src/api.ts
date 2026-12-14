@@ -76,6 +76,22 @@ export async function bulkDeleteClients(clientIds: number[]): Promise<void> {
   if (!res.ok) throw new Error(await parseError(res));
 }
 
+export interface BulkUpdateItem extends ClientUpdatePayload {
+  id: number;
+}
+
+export async function bulkUpdateClients(
+  items: BulkUpdateItem[]
+): Promise<ClientRecord[]> {
+  const res = await fetch("/api/clients/bulk-update", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ items }),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
 export async function fetchClients(): Promise<ClientRecord[]> {
   const tzOffset = -new Date().getTimezoneOffset();
   const res = await fetch(`/api/clients?tz_offset=${tzOffset}`);

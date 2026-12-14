@@ -8,6 +8,7 @@ import {
   MoreVertical,
   Pencil,
   Plus,
+  Table2,
   Trash2,
   Users,
 } from "lucide-react";
@@ -30,6 +31,7 @@ import {
 } from "../utils";
 import { EditClientDrawer } from "./EditClientDrawer";
 import { BulkActionBar } from "./BulkActionBar";
+import { BulkEditModal } from "./BulkEditModal";
 
 interface BatchesPageProps {
   batches: BatchRecord[];
@@ -66,6 +68,7 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [editingClient, setEditingClient] = useState<ClientRecord | null>(null);
+  const [showBulkEdit, setShowBulkEdit] = useState(false);
 
   // Keep activeBatchId valid when batches list loads/changes
   useEffect(() => {
@@ -388,6 +391,18 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
                     <div className="absolute right-0 top-10 z-30 w-56 overflow-hidden rounded-2xl border border-slate-200 bg-white py-1.5 shadow-xl">
                       <button
                         type="button"
+                        onClick={() => {
+                          setShowBatchMenu(false);
+                          setShowBulkEdit(true);
+                        }}
+                        disabled={batchClients.length === 0}
+                        className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-semibold text-slate-800 transition hover:bg-blue-50 hover:text-blue-700 disabled:opacity-40"
+                      >
+                        <Table2 className="h-3.5 w-3.5 text-blue-600" />
+                        Bulk Edit ({batchClients.length})
+                      </button>
+                      <button
+                        type="button"
                         onClick={handleSelectAllInBatch}
                         disabled={batchClients.length === 0}
                         className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-40"
@@ -680,6 +695,19 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
         onSaved={onClientUpdated}
         onNotify={onNotify}
       />
+
+      {/* Bulk Edit Spreadsheet Modal */}
+      {activeBatch && (
+        <BulkEditModal
+          isOpen={showBulkEdit}
+          batchName={activeBatch.name}
+          clients={batchClients}
+          batches={batches}
+          onClose={() => setShowBulkEdit(false)}
+          onSaved={onClientsUpdatedMany}
+          onNotify={onNotify}
+        />
+      )}
 
       {/* Floating Bottom Bulk Action Bar */}
       <BulkActionBar
