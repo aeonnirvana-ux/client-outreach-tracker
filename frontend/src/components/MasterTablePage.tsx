@@ -55,6 +55,7 @@ import {
 import { PdfPreviewModal } from "./PdfPreviewModal";
 import { EditClientDrawer } from "./EditClientDrawer";
 import { BulkActionBar } from "./BulkActionBar";
+import { TimePicker12h } from "./TimePicker12h";
 
 interface MasterTablePageProps {
   clients: ClientRecord[];
@@ -859,14 +860,11 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
                               }}
                               className="rounded-lg border border-blue-400 bg-white px-2 py-1 text-xs text-slate-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                             />
-                            <input
-                              type="time"
+                            <TimePicker12h
+                              compact
+                              ariaLabel="Scheduled email time"
                               value={schedTimeDraft}
-                              onChange={(e) => setSchedTimeDraft(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === "Escape") setSchedulingClientId(null);
-                              }}
-                              className="rounded-lg border border-blue-400 bg-white px-2 py-1 text-xs text-slate-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                              onChange={setSchedTimeDraft}
                             />
                             <button
                               type="button"

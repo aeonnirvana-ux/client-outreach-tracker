@@ -24,6 +24,7 @@ import {
 import { createClient, uploadClientPdf } from "../api";
 import { getTodayIso, getTomorrowIso, isScheduledTimeDue } from "../utils";
 import { PdfDropzone } from "./PdfDropzone";
+import { TimePicker12h } from "./TimePicker12h";
 
 interface LogClientPageProps {
   batches: BatchRecord[];
@@ -435,19 +436,15 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
                     }}
                     className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-900 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-4 focus:ring-blue-500/10"
                   />
-                  <input
-                    id="scheduled-email-time"
-                    aria-label="Scheduled email time"
-                    type="time"
-                    required={emailScheduled}
+                  <TimePicker12h
+                    ariaLabel="Scheduled email time"
                     value={scheduledEmailTime}
-                    onChange={(e) => {
-                      setScheduledEmailTime(e.target.value);
+                    onChange={(nextTime) => {
+                      setScheduledEmailTime(nextTime);
                       if (status === "Drafted" || status === "Sent") {
                         setStatus("Scheduled");
                       }
                     }}
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-900 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-4 focus:ring-blue-500/10"
                   />
                 </div>
               )}

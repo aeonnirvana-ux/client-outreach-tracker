@@ -13,6 +13,7 @@ import {
 import { deleteClientPdf, updateClient, uploadClientPdf } from "../api";
 import { getTomorrowIso, isScheduledTimeDue } from "../utils";
 import { PdfDropzone } from "./PdfDropzone";
+import { TimePicker12h } from "./TimePicker12h";
 
 interface EditClientDrawerProps {
   client: ClientRecord | null;
@@ -328,17 +329,16 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
                     }}
                     className="rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                   />
-                  <input
-                    type="time"
-                    required={emailScheduled}
+                  <TimePicker12h
+                    compact
+                    ariaLabel="Scheduled email time"
                     value={scheduledEmailTime}
-                    onChange={(e) => {
-                      setScheduledEmailTime(e.target.value);
+                    onChange={(nextTime) => {
+                      setScheduledEmailTime(nextTime);
                       if (status === "Drafted" || status === "Sent") {
                         setStatus("Scheduled");
                       }
                     }}
-                    className="rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                   />
                 </div>
               )}
