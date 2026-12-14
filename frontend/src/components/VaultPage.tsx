@@ -8,9 +8,11 @@ import {
   FileText,
   FolderLock,
   Globe,
+  ImagePlus,
   Linkedin,
   Mail,
   Pencil,
+  Play,
   PlayCircle,
   Plus,
   Trash2,
@@ -35,7 +37,23 @@ import {
   updateVaultFolder,
   updateVaultLink,
   uploadVaultFile,
+  uploadVaultLinkImage,
 } from "../api";
+
+function extractYoutubeVideoId(url: string): string | null {
+  if (!url) return null;
+  const match = url.match(
+    /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/shorts\/)([A-Za-z0-9_-]{11})/
+  );
+  return match ? match[1] : null;
+}
+
+function extractEmailFromLink(link: VaultLink): string {
+  const authMatch = link.url.match(/authuser=([^&#]+)/i);
+  if (authMatch) return decodeURIComponent(authMatch[1]);
+  if (link.notes && link.notes.includes("@")) return link.notes.trim();
+  return "aeonnirvana@gmail.com";
+}
 
 interface VaultPageProps {
   onNotify: (message: string, type?: "success" | "error") => void;
@@ -74,6 +92,8 @@ export const VaultPage: React.FC<VaultPageProps> = ({ onNotify }) => {
   const [linkCategory, setLinkCategory] = useState<VaultLinkCategory>("other");
   const [linkUrl, setLinkUrl] = useState("");
   const [linkNotes, setLinkNotes] = useState("");
+  const [linkImageUrl, setLinkImageUrl] = useState("");
+  const linkImageInputRef = useRef<HTMLInputElement>(null);
 
   // Folder / Document Vault state
   const [activeFolderId, setActiveFolderId] = useState<number | null>(null);
@@ -128,6 +148,7 @@ export const VaultPage: React.FC<VaultPageProps> = ({ onNotify }) => {
     setLinkCategory(link.category);
     setLinkUrl(link.url);
     setLinkNotes(link.notes);
+    setLinkImageUrl(link.image_url || "");
     setShowAddLink(false);
   };
 
@@ -137,6 +158,7 @@ export const VaultPage: React.FC<VaultPageProps> = ({ onNotify }) => {
     setLinkCategory("other");
     setLinkUrl("");
     setLinkNotes("");
+    setLinkImageUrl("");
     setShowAddLink(true);
   };
 
@@ -150,6 +172,7 @@ export const VaultPage: React.FC<VaultPageProps> = ({ onNotify }) => {
           category: linkCategory,
           url: linkUrl.trim(),
           notes: linkNotes.trim(),
+          image_url: linkImageUrl.trim(),
         });
         setVault((prev) =>
           prev
@@ -167,6 +190,7 @@ export const VaultPage: React.FC<VaultPageProps> = ({ onNotify }) => {
           category: linkCategory,
           url: linkUrl.trim(),
           notes: linkNotes.trim(),
+          image_url: linkImageUrl.trim(),
         });
         setVault((prev) =>
           prev ? { ...prev, links: [...prev.links, created] } : prev
@@ -177,6 +201,28 @@ export const VaultPage: React.FC<VaultPageProps> = ({ onNotify }) => {
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : "Failed to save link.",
+        "error"
+      );
+    }
+  };
+
+  const handleUploadLinkImage = async (file: File) => {
+    if (!editingLink) return;
+    try {
+      const updated = await uploadVaultLinkImage(editingLink.id, file);
+      setLinkImageUrl(updated.image_url);
+      setVault((prev) =>
+        prev
+          ? {
+              ...prev,
+              links: prev.links.map((l) => (l.id === updated.id ? updated : l)),
+            }
+          : prev
+      );
+      onNotify(`Updated image for ${updated.label}`, "success");
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Failed to upload image.",
         "error"
       );
     }
@@ -334,95 +380,249 @@ export const VaultPage: React.FC<VaultPageProps> = ({ onNotify }) => {
         <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
           Demo Video & Profiles
         </h2>
-        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-          {vault.links.map((link) => (
-            <div
-              key={link.id}
-              className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card transition hover:border-slate-300"
-            >
-              <div>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-50 ring-1 ring-slate-200/70">
-                      {getCategoryIcon(link.category)}
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {vault.links.map((link) => {
+            const ytVideoId =
+              link.category === "demo" ? extractYoutubeVideoId(link.url) : null;
+            const demoThumb =
+              link.image_url ||
+              (ytVideoId
+                ? `https://img.youtube.com/vi/${ytVideoId}/hqdefault.jpg`
+                : "");
+            const gmailAddr =
+              link.category === "gmail" ? extractEmailFromLink(link) : "";
+            const gmailInitial = (gmailAddr[0] || "A").toUpperCase();
+
+            return (
+              <div
+                key={link.id}
+                className="flex flex-col justify-between overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-card transition hover:border-slate-300"
+              >
+                {/* Visual Preview Header per Category */}
+                {link.category === "demo" ? (
+                  <div className="relative aspect-video w-full overflow-hidden bg-slate-900">
+                    {demoThumb ? (
+                      <a
+                        href={link.url || "#"}
+                        target={link.url ? "_blank" : undefined}
+                        rel="noreferrer"
+                        className="group relative block h-full w-full"
+                      >
+                        <img
+                          src={demoThumb}
+                          alt={link.label}
+                          className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
+                        />
+                        <div className="absolute inset-0 flex items-center justify-center bg-black/25 transition group-hover:bg-black/35">
+                          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-red-600 text-white shadow-xl transition group-hover:scale-110">
+                            <Play className="ml-1 h-6 w-6 fill-white" />
+                          </div>
+                        </div>
+                        <span className="absolute bottom-3 left-3 rounded-lg bg-black/70 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-sm">
+                          YouTube Demo
+                        </span>
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => openEditLink(link)}
+                        className="flex h-full w-full flex-col items-center justify-center gap-2 text-slate-400 transition hover:text-white"
+                      >
+                        <PlayCircle className="h-10 w-10 text-red-500" />
+                        <span className="text-xs font-medium">
+                          Click Edit to paste your YouTube demo video URL
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                ) : link.category === "youtube" ? (
+                  <div className="relative h-36 w-full overflow-hidden bg-gradient-to-r from-red-600 via-rose-600 to-slate-900">
+                    {link.image_url ? (
+                      <img
+                        src={link.image_url}
+                        alt={`${link.label} banner`}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-white/90">
+                        <Youtube className="h-9 w-9" />
+                        <span className="text-xs font-medium text-white/80">
+                          {link.url
+                            ? "Upload or paste banner image in Edit"
+                            : "Paste your YouTube Channel URL to load banner"}
+                        </span>
+                      </div>
+                    )}
+                    <span className="absolute bottom-2.5 left-3 inline-flex items-center gap-1.5 rounded-lg bg-black/65 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-sm">
+                      <Youtube className="h-3.5 w-3.5 text-red-500" />
+                      Channel Banner
+                    </span>
+                  </div>
+                ) : link.category === "gmail" ? (
+                  <div className="flex items-center gap-4 bg-gradient-to-r from-blue-50 via-white to-rose-50/70 px-5 py-5 border-b border-slate-100">
+                    <div className="relative shrink-0">
+                      {link.image_url ? (
+                        <img
+                          src={link.image_url}
+                          alt={gmailAddr}
+                          className="h-14 w-14 rounded-full object-cover ring-2 ring-white shadow-md"
+                        />
+                      ) : (
+                        <div className="flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-blue-600 to-indigo-600 text-xl font-bold text-white ring-2 ring-white shadow-md">
+                          {gmailInitial}
+                        </div>
+                      )}
+                      {/* Official-style Gmail badge */}
+                      <span
+                        title="Gmail Account"
+                        className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full bg-white shadow ring-1 ring-slate-200"
+                      >
+                        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5">
+                          <path
+                            fill="#EA4335"
+                            d="M12 12.713L3.2 6.4A2 2 0 0 1 4.4 6h15.2a2 2 0 0 1 1.2.4L12 12.713z"
+                          />
+                          <path
+                            fill="#4285F4"
+                            d="M2 7.5V17a2 2 0 0 0 2 2h2V10.5L2 7.5z"
+                          />
+                          <path
+                            fill="#34A853"
+                            d="M22 7.5V17a2 2 0 0 1-2 2h-2V10.5l4-3z"
+                          />
+                          <path
+                            fill="#FBBC05"
+                            d="M6 10.5V19h12v-8.5l-6 4.286L6 10.5z"
+                          />
+                        </svg>
+                      </span>
                     </div>
                     <div className="min-w-0">
-                      <h3 className="truncate text-sm font-semibold text-slate-900">
-                        {link.label}
-                      </h3>
-                      {link.notes && (
-                        <p className="truncate text-[11px] text-slate-400">
-                          {link.notes}
-                        </p>
-                      )}
+                      <span className="inline-flex items-center rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 ring-1 ring-slate-200">
+                        Gmail Profile
+                      </span>
+                      <p className="mt-1 truncate text-sm font-semibold text-slate-900">
+                        {gmailAddr}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Connected outreach inbox & drafts
+                      </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-0.5">
+                ) : link.category === "linkedin" ? (
+                  <div className="flex items-center gap-4 bg-gradient-to-r from-[#0A66C2]/10 via-sky-50/50 to-white px-5 py-5 border-b border-slate-100">
+                    {link.image_url ? (
+                      <img
+                        src={link.image_url}
+                        alt={link.label}
+                        className="h-14 w-14 rounded-full object-cover ring-2 ring-white shadow-md"
+                      />
+                    ) : (
+                      <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#0A66C2] text-white shadow-md">
+                        <Linkedin className="h-7 w-7" />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <span className="inline-flex items-center rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#0A66C2] ring-1 ring-sky-200">
+                        LinkedIn Profile
+                      </span>
+                      <p className="mt-1 truncate text-sm font-semibold text-slate-900">
+                        {link.label}
+                      </p>
+                      <p className="truncate text-[11px] text-slate-500">
+                        {link.notes || "Direct profile link for DM outreach"}
+                      </p>
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* Card Body & Controls */}
+                <div className="flex flex-1 flex-col justify-between p-4">
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-50 ring-1 ring-slate-200/70">
+                          {getCategoryIcon(link.category)}
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="truncate text-sm font-semibold text-slate-900">
+                            {link.label}
+                          </h3>
+                          {link.notes && (
+                            <p className="truncate text-[11px] text-slate-400">
+                              {link.notes}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditLink(link)}
+                          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                          title="Edit link / image"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteLink(link)}
+                          className="rounded-lg p-1.5 text-slate-300 hover:bg-rose-50 hover:text-rose-600"
+                          title="Delete link"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <p className="mt-2.5 truncate rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-500">
+                      {link.url || "No URL added yet — click Edit"}
+                    </p>
+                  </div>
+
+                  <div className="mt-3 flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => openEditLink(link)}
-                      className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                      title="Edit link"
+                      onClick={() => handleCopyUrl(link)}
+                      disabled={!link.url}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-40"
                     >
-                      <Pencil className="h-3.5 w-3.5" />
+                      {copiedId === link.id ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          Copy Link
+                        </>
+                      )}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteLink(link)}
-                      className="rounded-lg p-1 text-slate-300 hover:bg-rose-50 hover:text-rose-600"
-                      title="Delete link"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    {link.url ? (
+                      <a
+                        href={link.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-blue-600"
+                      >
+                        Open
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => openEditLink(link)}
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                      >
+                        + Add URL
+                      </button>
+                    )}
                   </div>
                 </div>
-
-                <p className="mt-3 truncate rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-500">
-                  {link.url || "No URL added yet — click Edit"}
-                </p>
               </div>
-
-              <div className="mt-3 flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleCopyUrl(link)}
-                  disabled={!link.url}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-40"
-                >
-                  {copiedId === link.id ? (
-                    <>
-                      <Check className="h-3.5 w-3.5 text-emerald-600" />
-                      Copied
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5" />
-                      Copy
-                    </>
-                  )}
-                </button>
-                {link.url ? (
-                  <a
-                    href={link.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-blue-600"
-                  >
-                    Open
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => openEditLink(link)}
-                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
-                  >
-                    + Add URL
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
@@ -602,6 +802,47 @@ export const VaultPage: React.FC<VaultPageProps> = ({ onNotify }) => {
                   placeholder="Short note"
                   className="input-apple"
                 />
+              </div>
+              <div>
+                <label className="label-apple">
+                  Custom Thumbnail / Banner / Profile Photo{" "}
+                  <span className="font-normal text-slate-400">
+                    (auto-fetched for YouTube, or upload/paste below)
+                  </span>
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={linkImageUrl}
+                    onChange={(e) => setLinkImageUrl(e.target.value)}
+                    placeholder="https://... or upload image"
+                    className="input-apple flex-1"
+                  />
+                  {editingLink && (
+                    <>
+                      <input
+                        ref={linkImageInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = "";
+                          if (f) handleUploadLinkImage(f);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => linkImageInputRef.current?.click()}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                        title="Upload image"
+                      >
+                        <ImagePlus className="h-4 w-4" />
+                        Upload
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
               <div className="flex justify-end gap-2 pt-1">
                 <button

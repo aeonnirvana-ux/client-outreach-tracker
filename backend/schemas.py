@@ -175,6 +175,7 @@ class VaultLinkCreate(BaseModel):
     category: Literal["demo", "youtube", "gmail", "linkedin", "other"] = "other"
     url: str = Field(default="", max_length=1000)
     notes: str = Field(default="", max_length=500)
+    image_url: str = Field(default="", max_length=1000)
 
 
 class VaultLinkUpdate(BaseModel):
@@ -182,6 +183,7 @@ class VaultLinkUpdate(BaseModel):
     category: Optional[Literal["demo", "youtube", "gmail", "linkedin", "other"]] = None
     url: Optional[str] = Field(default=None, max_length=1000)
     notes: Optional[str] = Field(default=None, max_length=500)
+    image_url: Optional[str] = Field(default=None, max_length=1000)
 
 
 class VaultFolderUpdate(BaseModel):

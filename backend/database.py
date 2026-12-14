@@ -106,11 +106,18 @@ def init_db() -> None:
                 category TEXT NOT NULL DEFAULT 'other',
                 url TEXT NOT NULL DEFAULT '',
                 notes TEXT NOT NULL DEFAULT '',
+                image_url TEXT NOT NULL DEFAULT '',
                 sort_order INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
             )
             """
         )
+        link_cols = {
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(vault_links)").fetchall()
+        }
+        if "image_url" not in link_cols:
+            conn.execute("ALTER TABLE vault_links ADD COLUMN image_url TEXT NOT NULL DEFAULT ''")
         link_count = conn.execute("SELECT COUNT(*) AS cnt FROM vault_links").fetchone()["cnt"]
         if link_count == 0:
             default_links = [

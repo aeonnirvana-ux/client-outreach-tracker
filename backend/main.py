@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+import urllib.request
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -852,23 +853,89 @@ def get_vault() -> dict[str, Any]:
     }
 
 
+def _extract_youtube_video_id(url: str) -> Optional[str]:
+    if not url:
+        return None
+    patterns = [
+        r"(?:youtube\.com/watch\?v=|youtu\.be/|youtube\.com/embed/|youtube\.com/shorts/)([A-Za-z0-9_-]{11})",
+    ]
+    for pat in patterns:
+        m = re.search(pat, url)
+        if m:
+            return m.group(1)
+    return None
+
+
+def _fetch_youtube_channel_banner(url: str) -> str:
+    """Best-effort fetch of a YouTube channel's banner image (or avatar og:image fallback)."""
+    if not url or "youtube.com" not in url.lower():
+        return ""
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36",
+                "Accept-Language": "en-US,en;q=0.9",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            html = resp.read(500_000).decode("utf-8", errors="ignore")
+
+        # 1. Try YouTube channel banner URL inside ytInitialData
+        banner_match = re.search(
+            r'"imageBannerViewModel":\{"image":\{"sources":\[\{"url":"(https://yt3\.googleusercontent\.com/[^"]+)"',
+            html,
+        )
+        if not banner_match:
+            banner_match = re.search(
+                r'"banner":\{"thumbnails":\[\{"url":"(https://yt3\.googleusercontent\.com/[^"]+)"',
+                html,
+            )
+        if banner_match:
+            return banner_match.group(1).replace("\\u0026", "&")
+
+        # 2. Fallback to og:image (channel avatar)
+        og_match = re.search(
+            r'<meta\s+property="og:image"\s+content="(https://[^"]+)"', html
+        )
+        if og_match:
+            return og_match.group(1)
+    except Exception:
+        pass
+    return ""
+
+
+def _resolve_link_image(category: str, url: str, provided_image: str) -> str:
+    if provided_image.strip():
+        return provided_image.strip()
+    if category == "demo":
+        vid = _extract_youtube_video_id(url)
+        if vid:
+            return f"https://img.youtube.com/vi/{vid}/hqdefault.jpg"
+    if category == "youtube" and url:
+        return _fetch_youtube_channel_banner(url)
+    return ""
+
+
 @app.post("/api/vault/links", status_code=201)
 def create_vault_link(payload: VaultLinkCreate) -> dict[str, Any]:
     now = _utc_now_iso()
+    resolved_img = _resolve_link_image(payload.category, payload.url.strip(), payload.image_url)
     with get_connection() as conn:
         max_order = conn.execute(
             "SELECT COALESCE(MAX(sort_order), 0) AS m FROM vault_links"
         ).fetchone()["m"]
         cur = conn.execute(
             """
-            INSERT INTO vault_links (label, category, url, notes, sort_order, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO vault_links (label, category, url, notes, image_url, sort_order, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 payload.label.strip(),
                 payload.category,
                 payload.url.strip(),
                 payload.notes.strip(),
+                resolved_img,
                 int(max_order) + 1,
                 now,
             ),
@@ -891,9 +958,18 @@ def update_vault_link(link_id: int, payload: VaultLinkUpdate) -> dict[str, Any]:
         if existing is None:
             raise HTTPException(status_code=404, detail="Vault link not found.")
         if updates:
-            for k in ("label", "url", "notes"):
+            for k in ("label", "url", "notes", "image_url"):
                 if k in updates and isinstance(updates[k], str):
                     updates[k] = updates[k].strip()
+
+            # Auto-resolve thumbnail/banner if URL changed and no custom image_url was given
+            final_cat = updates.get("category", existing["category"])
+            final_url = updates.get("url", existing["url"])
+            if "url" in updates and not updates.get("image_url"):
+                auto_img = _resolve_link_image(final_cat, final_url, "")
+                if auto_img:
+                    updates["image_url"] = auto_img
+
             cols = ", ".join(f"{col} = ?" for col in updates.keys())
             conn.execute(
                 f"UPDATE vault_links SET {cols} WHERE id = ?",
@@ -904,6 +980,51 @@ def update_vault_link(link_id: int, payload: VaultLinkUpdate) -> dict[str, Any]:
             "SELECT * FROM vault_links WHERE id = ?", (link_id,)
         ).fetchone()
     return row_to_dict(row)
+
+
+@app.post("/api/vault/links/{link_id}/image")
+async def upload_vault_link_image(
+    link_id: int, file: UploadFile = File(...)
+) -> dict[str, Any]:
+    with get_connection() as conn:
+        existing = conn.execute(
+            "SELECT * FROM vault_links WHERE id = ?", (link_id,)
+        ).fetchone()
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Vault link not found.")
+
+    orig = file.filename or "image.png"
+    ext = Path(orig).suffix.lower()
+    if ext not in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+        raise HTTPException(status_code=400, detail="Only PNG, JPG, WEBP, or GIF images are allowed.")
+
+    content = await file.read()
+    if not content or len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Image must be under 10 MB.")
+
+    VAULT_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    stored = f"linkimg_{link_id}_{uuid.uuid4().hex[:8]}{ext}"
+    (VAULT_UPLOAD_DIR / stored).write_bytes(content)
+    image_url = f"/api/vault/link-images/{stored}"
+
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE vault_links SET image_url = ? WHERE id = ?", (image_url, link_id)
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM vault_links WHERE id = ?", (link_id,)
+        ).fetchone()
+    return row_to_dict(row)
+
+
+@app.get("/api/vault/link-images/{filename}")
+def get_vault_link_image(filename: str) -> FileResponse:
+    safe_name = Path(filename).name
+    target = (VAULT_UPLOAD_DIR / safe_name).resolve()
+    if target.parent != VAULT_UPLOAD_DIR.resolve() or not target.exists():
+        raise HTTPException(status_code=404, detail="Image not found.")
+    return FileResponse(path=target)
 
 
 @app.delete("/api/vault/links/{link_id}", status_code=204, response_class=Response)

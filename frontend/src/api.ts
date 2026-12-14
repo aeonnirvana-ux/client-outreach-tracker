@@ -183,6 +183,7 @@ export async function createVaultLink(payload: {
   category: VaultLinkCategory;
   url: string;
   notes: string;
+  image_url?: string;
 }): Promise<VaultLink> {
   const res = await fetch("/api/vault/links", {
     method: "POST",
@@ -200,6 +201,7 @@ export async function updateVaultLink(
     category: VaultLinkCategory;
     url: string;
     notes: string;
+    image_url: string;
   }>
 ): Promise<VaultLink> {
   const res = await fetch(`/api/vault/links/${id}`, {
@@ -214,6 +216,20 @@ export async function updateVaultLink(
 export async function deleteVaultLink(id: number): Promise<void> {
   const res = await fetch(`/api/vault/links/${id}`, { method: "DELETE" });
   if (!res.ok) throw new Error(await parseError(res));
+}
+
+export async function uploadVaultLinkImage(
+  linkId: number,
+  file: File
+): Promise<VaultLink> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(`/api/vault/links/${linkId}/image`, {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
 }
 
 export async function updateVaultFolder(
