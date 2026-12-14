@@ -31,6 +31,8 @@ PaymentStatus = Literal[
     "Paid in Full",
 ]
 
+OutreachChannel = Literal["email", "linkedin"]
+
 
 class ClientCreate(BaseModel):
     client_name: str = Field(..., min_length=1, max_length=200)
@@ -50,6 +52,8 @@ class ClientCreate(BaseModel):
     scheduled_email_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     scheduled_email_time: Optional[str] = Field(default=None, pattern=r"^\d{2}:\d{2}$")
     batch_id: Optional[int] = None
+    channel: OutreachChannel = "email"
+    linkedin_url: str = Field(default="", max_length=500)
 
     @field_validator("scheduled_email_date", "scheduled_email_time", mode="before")
     @classmethod
@@ -77,6 +81,8 @@ class ClientUpdate(BaseModel):
     scheduled_email_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     scheduled_email_time: Optional[str] = Field(default=None, pattern=r"^\d{2}:\d{2}$")
     batch_id: Optional[int] = None
+    channel: Optional[OutreachChannel] = None
+    linkedin_url: Optional[str] = Field(default=None, max_length=500)
 
     @field_validator("scheduled_email_date", "scheduled_email_time", mode="before")
     @classmethod
@@ -113,6 +119,8 @@ class ClientOut(BaseModel):
     gmail_last_synced_at: Optional[str] = None
     batch_id: Optional[int] = None
     batch_name: Optional[str] = None
+    channel: str = "email"
+    linkedin_url: str = ""
     created_at: str
     updated_at: str
 
@@ -160,3 +168,22 @@ class GmailSyncItem(BaseModel):
 
 class GmailSyncPayload(BaseModel):
     items: List[GmailSyncItem]
+
+
+class VaultLinkCreate(BaseModel):
+    label: str = Field(..., min_length=1, max_length=120)
+    category: Literal["demo", "youtube", "gmail", "linkedin", "other"] = "other"
+    url: str = Field(default="", max_length=1000)
+    notes: str = Field(default="", max_length=500)
+
+
+class VaultLinkUpdate(BaseModel):
+    label: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    category: Optional[Literal["demo", "youtube", "gmail", "linkedin", "other"]] = None
+    url: Optional[str] = Field(default=None, max_length=1000)
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class VaultFolderUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    description: Optional[str] = Field(default=None, max_length=300)

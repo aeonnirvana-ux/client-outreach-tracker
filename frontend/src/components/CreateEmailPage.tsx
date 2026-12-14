@@ -1,16 +1,25 @@
 import React, { useMemo, useState } from "react";
 import {
   AlertCircle,
+  CalendarClock,
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  FileEdit,
   Mail,
+  MailPlus,
   Pencil,
   Search,
+  Send,
   Sparkles,
 } from "lucide-react";
-import { BatchRecord, ClientRecord } from "../types";
-import { getDemoAppBadgeClasses, getStatusSelectClasses } from "../utils";
+import { BatchRecord, ClientRecord, ClientStatus } from "../types";
+import {
+  formatShortDate,
+  formatTime12h,
+  getDemoAppBadgeClasses,
+  getStatusSelectClasses,
+} from "../utils";
 import { EditClientDrawer } from "./EditClientDrawer";
 
 interface CreateEmailPageProps {
@@ -20,9 +29,20 @@ interface CreateEmailPageProps {
   onNotify: (message: string, type?: "success" | "error") => void;
 }
 
+type EmailSubTab = "not_created" | "created_scheduled" | "already_sent";
+
 const GMAIL_ACCOUNT = "aeonnirvana@gmail.com";
 const SUBJECT_STORAGE_KEY = "outreach_email_default_subject";
 const BODY_STORAGE_KEY = "outreach_email_default_body";
+
+const SENT_STATUSES = new Set<ClientStatus>([
+  "Sent",
+  "Followed Up",
+  "Replied",
+  "Demo Booked",
+  "Proposal Sent",
+  "Accepted",
+]);
 
 function isValidEmail(email: string): boolean {
   const trimmed = email.trim();
@@ -69,6 +89,7 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
   onClientUpdated,
   onNotify,
 }) => {
+  const [subTab, setSubTab] = useState<EmailSubTab>("not_created");
   const [search, setSearch] = useState("");
   const [batchFilter, setBatchFilter] = useState<string>("all");
   const [editingClient, setEditingClient] = useState<ClientRecord | null>(null);
@@ -107,38 +128,110 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
     }
   };
 
-  const { readyClients, missingEmailClients } = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const ready: ClientRecord[] = [];
-    const missing: ClientRecord[] = [];
+  // Only email-channel, non-declined clients belong in Create Email
+  const emailOnlyClients = useMemo(
+    () =>
+      clients.filter(
+        (c) => (c.channel || "email") === "email" && c.status !== "Declined"
+      ),
+    [clients]
+  );
 
-    for (const client of clients) {
-      if (batchFilter !== "all" && String(client.batch_id) !== batchFilter) {
+  const tabBuckets = useMemo(() => {
+    const notCreated: ClientRecord[] = [];
+    const createdScheduled: ClientRecord[] = [];
+    const alreadySent: ClientRecord[] = [];
+    const missingEmail: ClientRecord[] = [];
+
+    for (const c of emailOnlyClients) {
+      if (!isValidEmail(c.client_email)) {
+        missingEmail.push(c);
         continue;
       }
-      if (q) {
-        const match =
-          client.company_name.toLowerCase().includes(q) ||
-          client.client_name.toLowerCase().includes(q) ||
-          client.client_email.toLowerCase().includes(q) ||
-          (client.cc_email || "").toLowerCase().includes(q) ||
-          (client.bcc_email || "").toLowerCase().includes(q);
-        if (!match) continue;
-      }
-
-      if (isValidEmail(client.client_email)) {
-        ready.push(client);
-      } else {
-        missing.push(client);
+      if (c.status === "Client Logged") {
+        notCreated.push(c);
+      } else if (c.status === "Drafted" || c.status === "Scheduled") {
+        createdScheduled.push(c);
+      } else if (SENT_STATUSES.has(c.status)) {
+        alreadySent.push(c);
       }
     }
 
-    return { readyClients: ready, missingEmailClients: missing };
-  }, [clients, search, batchFilter]);
+    return { notCreated, createdScheduled, alreadySent, missingEmail };
+  }, [emailOnlyClients]);
+
+  const visibleClients = useMemo(() => {
+    const source =
+      subTab === "not_created"
+        ? tabBuckets.notCreated
+        : subTab === "created_scheduled"
+        ? tabBuckets.createdScheduled
+        : tabBuckets.alreadySent;
+
+    const q = search.trim().toLowerCase();
+    return source.filter((client) => {
+      if (batchFilter !== "all" && String(client.batch_id) !== batchFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        client.company_name.toLowerCase().includes(q) ||
+        client.client_name.toLowerCase().includes(q) ||
+        client.client_email.toLowerCase().includes(q) ||
+        (client.cc_email || "").toLowerCase().includes(q) ||
+        (client.bcc_email || "").toLowerCase().includes(q)
+      );
+    });
+  }, [tabBuckets, subTab, search, batchFilter]);
 
   const draftsUrl = `https://mail.google.com/mail/?authuser=${encodeURIComponent(
     GMAIL_ACCOUNT
   )}#drafts`;
+
+  const cards: {
+    id: EmailSubTab;
+    title: string;
+    subtitle: string;
+    count: number;
+    icon: React.ReactNode;
+    activeClass: string;
+    badgeClass: string;
+  }[] = [
+    {
+      id: "not_created",
+      title: "Non-Created Emails",
+      subtitle: "Clients logged & ready for their first email",
+      count: tabBuckets.notCreated.length,
+      icon: <MailPlus className="h-5 w-5" />,
+      activeClass: "border-slate-900 bg-slate-900 text-white shadow-md",
+      badgeClass: "bg-blue-50 text-blue-700",
+    },
+    {
+      id: "created_scheduled",
+      title: "Created & Scheduled Emails",
+      subtitle: "Drafted or queued with scheduled date & time",
+      count: tabBuckets.createdScheduled.length,
+      icon: <FileEdit className="h-5 w-5" />,
+      activeClass: "border-violet-700 bg-violet-700 text-white shadow-md",
+      badgeClass: "bg-violet-50 text-violet-700",
+    },
+    {
+      id: "already_sent",
+      title: "Already Sent Emails",
+      subtitle: "Sent outreach — compose quick follow-up emails",
+      count: tabBuckets.alreadySent.length,
+      icon: <Send className="h-5 w-5" />,
+      activeClass: "border-emerald-700 bg-emerald-700 text-white shadow-md",
+      badgeClass: "bg-emerald-50 text-emerald-700",
+    },
+  ];
+
+  const actionLabel =
+    subTab === "already_sent"
+      ? "Follow-Up Email"
+      : subTab === "created_scheduled"
+      ? "Open Compose"
+      : "Create Email";
 
   return (
     <div className="space-y-6">
@@ -155,7 +248,7 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
             </span>
           </div>
           <p className="mt-1 text-sm text-slate-500">
-            Click <strong>Create Email</strong> on any client to open Gmail compose with To, CC, and BCC pre-filled (auto-saved to your Drafts).
+            Choose a category card below to compose new outreach, review drafted/scheduled mails, or send follow-ups.
           </p>
         </div>
 
@@ -168,6 +261,54 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
           Open Gmail Drafts
           <ExternalLink className="h-3.5 w-3.5" />
         </a>
+      </div>
+
+      {/* 3 Major Card Sub-Tabs */}
+      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
+        {cards.map((card) => {
+          const isActive = subTab === card.id;
+          return (
+            <button
+              key={card.id}
+              type="button"
+              onClick={() => setSubTab(card.id)}
+              className={`flex flex-col justify-between rounded-2xl border p-5 text-left transition-all ${
+                isActive
+                  ? card.activeClass
+                  : "border-slate-200/80 bg-white text-slate-900 shadow-card hover:border-slate-300"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div
+                  className={`flex h-10 w-10 items-center justify-center rounded-xl ${
+                    isActive ? "bg-white/15 text-white" : card.badgeClass
+                  }`}
+                >
+                  {card.icon}
+                </div>
+                <span
+                  className={`rounded-full px-3 py-1 text-sm font-bold ${
+                    isActive
+                      ? "bg-white/20 text-white"
+                      : "bg-slate-100 text-slate-800"
+                  }`}
+                >
+                  {card.count}
+                </span>
+              </div>
+              <div className="mt-4">
+                <div className="text-sm font-semibold">{card.title}</div>
+                <p
+                  className={`mt-0.5 text-xs ${
+                    isActive ? "text-white/80" : "text-slate-500"
+                  }`}
+                >
+                  {card.subtitle}
+                </p>
+              </div>
+            </button>
+          );
+        })}
       </div>
 
       {/* Optional Default Subject & Body Template */}
@@ -237,9 +378,8 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
         )}
       </div>
 
-      {/* Main Clients with Valid Emails List */}
+      {/* Active Sub-Tab Client List */}
       <div className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-card">
-        {/* Search & Batch Filter */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
           <div className="relative min-w-[230px] flex-1 max-w-md">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -259,33 +399,32 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
               onChange={(e) => setBatchFilter(e.target.value)}
               className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-4 focus:ring-blue-500/10"
             >
-              <option value="all">All Batches ({clients.length})</option>
+              <option value="all">All Batches</option>
               {batches.map((b) => (
                 <option key={b.id} value={String(b.id)}>
-                  {b.name} ({b.client_count})
+                  {b.name}
                 </option>
               ))}
             </select>
 
-            <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-600/15">
-              {readyClients.length} ready
+            <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
+              {visibleClients.length} shown
             </span>
           </div>
         </div>
 
-        {/* Ready Clients Rows */}
-        {readyClients.length === 0 ? (
+        {visibleClients.length === 0 ? (
           <div className="py-16 text-center">
             <p className="text-sm font-medium text-slate-700">
-              No clients with a valid email match your filter
+              No emails in this section
             </p>
             <p className="mt-1 text-xs text-slate-400">
-              Add a valid email address to any client to see them here with 1-click Gmail compose.
+              Switch to another card above or adjust your search/batch filter.
             </p>
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
-            {readyClients.map((client) => {
+            {visibleClients.map((client) => {
               const composeUrl = buildGmailComposeUrl(
                 client,
                 subjectTemplate,
@@ -324,9 +463,18 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
                       >
                         {client.status}
                       </span>
+                      {client.status === "Scheduled" &&
+                        client.scheduled_email_date && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-700">
+                            <CalendarClock className="h-3 w-3" />
+                            {formatShortDate(client.scheduled_email_date)}
+                            {client.scheduled_email_time
+                              ? ` · ${formatTime12h(client.scheduled_email_time)}`
+                              : ""}
+                          </span>
+                        )}
                     </div>
 
-                    {/* Email Details: To, CC, BCC */}
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
                       <span className="text-slate-700">
                         <span className="font-semibold text-slate-400">To: </span>
@@ -347,7 +495,6 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
                     </div>
                   </div>
 
-                  {/* Actions */}
                   <div className="flex shrink-0 items-center gap-2">
                     <button
                       type="button"
@@ -372,7 +519,7 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
                       className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-600 active:scale-[0.99]"
                     >
                       <Mail className="h-3.5 w-3.5" />
-                      Create Email
+                      {actionLabel}
                     </a>
                   </div>
                 </div>
@@ -382,20 +529,20 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
         )}
       </div>
 
-      {/* Missing Email Section (if any) */}
-      {missingEmailClients.length > 0 && (
+      {/* Missing Email Section */}
+      {tabBuckets.missingEmail.length > 0 && (
         <div className="overflow-hidden rounded-2xl border border-amber-200/80 bg-amber-50/40">
           <div className="flex items-center justify-between border-b border-amber-200/60 px-5 py-3">
             <div className="flex items-center gap-2 text-xs font-semibold text-amber-800">
               <AlertCircle className="h-4 w-4 text-amber-600" />
-              Missing or Invalid Email ({missingEmailClients.length})
+              Missing or Invalid Email ({tabBuckets.missingEmail.length})
             </div>
             <span className="text-[11px] text-amber-700/80">
               Add an email to enable 1-click Gmail compose
             </span>
           </div>
           <div className="divide-y divide-amber-200/40">
-            {missingEmailClients.map((client) => (
+            {tabBuckets.missingEmail.map((client) => (
               <div
                 key={client.id}
                 className="flex items-center justify-between gap-3 px-5 py-2.5 text-xs"
@@ -405,11 +552,6 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
                     {client.company_name}
                   </span>{" "}
                   <span className="text-slate-500">· {client.client_name}</span>
-                  {client.client_email && (
-                    <span className="ml-2 text-amber-700">
-                      ({client.client_email})
-                    </span>
-                  )}
                 </div>
                 <button
                   type="button"
@@ -424,7 +566,6 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
         </div>
       )}
 
-      {/* Edit Drawer for quick To/CC/BCC editing */}
       <EditClientDrawer
         client={editingClient}
         batches={batches}

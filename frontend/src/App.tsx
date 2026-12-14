@@ -1,8 +1,11 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  BarChart3,
   CheckCircle2,
+  FolderLock,
   Layers,
   LayoutList,
+  Linkedin,
   Mail,
   PlusCircle,
   XCircle,
@@ -14,9 +17,19 @@ import { LogClientPage } from "./components/LogClientPage";
 import { MasterTablePage } from "./components/MasterTablePage";
 import { BatchesPage } from "./components/BatchesPage";
 import { CreateEmailPage } from "./components/CreateEmailPage";
+import { LinkedInPage } from "./components/LinkedInPage";
+import { DashboardPage } from "./components/DashboardPage";
+import { VaultPage } from "./components/VaultPage";
 import { CreateBatchModal } from "./components/CreateBatchModal";
 
-type ActivePage = "log" | "table" | "batches" | "email";
+type ActivePage =
+  | "log"
+  | "table"
+  | "batches"
+  | "email"
+  | "linkedin"
+  | "dashboard"
+  | "vault";
 
 interface ToastState {
   message: string;
@@ -136,7 +149,7 @@ export const App: React.FC = () => {
           );
           notify(`${updated.company_name} scheduled email time hit → Sent`, "success");
         } catch {
-          // ignore transient error; next poll or backend fetch will catch it
+          // ignore transient error
         }
       }
     };
@@ -145,11 +158,19 @@ export const App: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [clients, notify]);
 
+  const emailCount = useMemo(
+    () => clients.filter((c) => (c.channel || "email") === "email").length,
+    [clients]
+  );
+  const linkedInCount = useMemo(
+    () => clients.filter((c) => c.channel === "linkedin").length,
+    [clients]
+  );
+
   const handleCreateBatch = async (name: string) => {
     try {
       const created = await createBatch(name);
       setBatches((prev) => [...prev, created]);
-      // Auto-select the newly created batch so the user can log straight into it
       handleSelectBatch(created.id);
       notify(`Created "${created.name}"`, "success");
     } catch (err) {
@@ -190,6 +211,44 @@ export const App: React.FC = () => {
     refreshBatchesAndClients();
   };
 
+  const navItems: {
+    id: ActivePage;
+    label: string;
+    icon: React.ReactNode;
+    badge?: number;
+  }[] = [
+    { id: "log", label: "Log Client", icon: <PlusCircle className="h-3.5 w-3.5" /> },
+    {
+      id: "table",
+      label: "Master Table",
+      icon: <LayoutList className="h-3.5 w-3.5" />,
+      badge: emailCount,
+    },
+    {
+      id: "batches",
+      label: "Batches",
+      icon: <Layers className="h-3.5 w-3.5" />,
+      badge: batches.length,
+    },
+    { id: "email", label: "Create Email", icon: <Mail className="h-3.5 w-3.5" /> },
+    {
+      id: "linkedin",
+      label: "LinkedIn",
+      icon: <Linkedin className="h-3.5 w-3.5" />,
+      badge: linkedInCount,
+    },
+    {
+      id: "dashboard",
+      label: "Dashboard",
+      icon: <BarChart3 className="h-3.5 w-3.5" />,
+    },
+    {
+      id: "vault",
+      label: "Vault",
+      icon: <FolderLock className="h-3.5 w-3.5" />,
+    },
+  ];
+
   return (
     <div className="min-h-screen bg-[#F5F5F7] text-slate-900">
       {/* Apple-minimal Glassmorphic Top Navigation */}
@@ -209,65 +268,34 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          {/* 3-Tab Segmented Control */}
+          {/* 7-Tab Segmented Control (horizontally scrollable on small screens) */}
           <nav
             aria-label="Primary pages"
-            className="inline-flex rounded-2xl bg-slate-100 p-1 ring-1 ring-inset ring-slate-200/70"
+            className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-2xl bg-slate-100 p-1 ring-1 ring-inset ring-slate-200/70"
           >
-            <button
-              type="button"
-              onClick={() => setActivePage("log")}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium transition-all sm:px-4 ${
-                activePage === "log"
-                  ? "bg-white text-slate-900 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <PlusCircle className="h-3.5 w-3.5" />
-              Log Client
-            </button>
-            <button
-              type="button"
-              onClick={() => setActivePage("table")}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium transition-all sm:px-4 ${
-                activePage === "table"
-                  ? "bg-white text-slate-900 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <LayoutList className="h-3.5 w-3.5" />
-              Master Table
-              <span className="ml-0.5 rounded-full bg-slate-200/80 px-1.5 py-0.2 text-[10px] font-semibold text-slate-600">
-                {clients.length}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActivePage("batches")}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium transition-all sm:px-4 ${
-                activePage === "batches"
-                  ? "bg-white text-slate-900 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <Layers className="h-3.5 w-3.5" />
-              Batches
-              <span className="ml-0.5 rounded-full bg-slate-200/80 px-1.5 py-0.2 text-[10px] font-semibold text-slate-600">
-                {batches.length}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActivePage("email")}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium transition-all sm:px-4 ${
-                activePage === "email"
-                  ? "bg-white text-slate-900 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <Mail className="h-3.5 w-3.5" />
-              Create Email
-            </button>
+            {navItems.map((tab) => {
+              const isActive = activePage === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActivePage(tab.id)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition-all ${
+                    isActive
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {tab.icon}
+                  <span>{tab.label}</span>
+                  {tab.badge !== undefined && (
+                    <span className="rounded-full bg-slate-200/80 px-1.5 text-[10px] font-semibold text-slate-600">
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </nav>
         </div>
       </header>
@@ -313,13 +341,26 @@ export const App: React.FC = () => {
             }}
             onNotify={notify}
           />
-        ) : (
+        ) : activePage === "email" ? (
           <CreateEmailPage
             clients={clients}
             batches={batches}
             onClientUpdated={handleClientUpdated}
             onNotify={notify}
           />
+        ) : activePage === "linkedin" ? (
+          <LinkedInPage
+            clients={clients}
+            batches={batches}
+            onClientUpdated={handleClientUpdated}
+            onClientDeleted={handleClientDeleted}
+            onGoToLog={() => setActivePage("log")}
+            onNotify={notify}
+          />
+        ) : activePage === "dashboard" ? (
+          <DashboardPage clients={clients} />
+        ) : (
+          <VaultPage onNotify={notify} />
         )}
       </main>
 

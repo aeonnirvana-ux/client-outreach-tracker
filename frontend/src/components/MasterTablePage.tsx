@@ -1,16 +1,16 @@
 import React, { useMemo, useRef, useState } from "react";
 import {
-  AlertCircle,
   ArrowUpDown,
+  Ban,
   CalendarClock,
   CheckCircle2,
   CheckSquare,
-  Clock,
   DollarSign,
   Download,
   ExternalLink,
   Eye,
   FileSpreadsheet,
+  FileText,
   FileUp,
   FolderPlus,
   Layers,
@@ -19,6 +19,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Send,
   Trash2,
   Users,
   X,
@@ -129,11 +130,56 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
   const uploadTargetIdRef = useRef<number | null>(null);
   const tableFileInputRef = useRef<HTMLInputElement>(null);
 
-  const kpis = useMemo(() => computeKpis(clients), [clients]);
+  const emailClients = useMemo(
+    () => clients.filter((c) => (c.channel || "email") === "email"),
+    [clients]
+  );
+
+  const activeEmailClients = useMemo(
+    () => emailClients.filter((c) => c.status !== "Declined"),
+    [emailClients]
+  );
+
+  const declinedEmailClients = useMemo(
+    () => emailClients.filter((c) => c.status === "Declined"),
+    [emailClients]
+  );
+
+  const kpis = useMemo(() => {
+    const base = computeKpis(emailClients);
+    const clientLoggedCount = emailClients.filter(
+      (c) => c.status === "Client Logged"
+    ).length;
+    const draftedCount = emailClients.filter((c) => c.status === "Drafted").length;
+    const scheduledCount = emailClients.filter(
+      (c) => c.status === "Scheduled"
+    ).length;
+    const sentStatuses = new Set<ClientStatus>([
+      "Sent",
+      "Followed Up",
+      "Replied",
+      "Demo Booked",
+      "Proposal Sent",
+      "Accepted",
+    ]);
+    const emailsSentCount = emailClients.filter((c) =>
+      sentStatuses.has(c.status)
+    ).length;
+    const declinedCount = declinedEmailClients.length;
+
+    return {
+      ...base,
+      clientLoggedCount,
+      draftedCount,
+      scheduledCount,
+      emailsSentCount,
+      declinedCount,
+    };
+  }, [emailClients, declinedEmailClients]);
 
   const previewClient = useMemo(
-    () => clients.find((c) => c.id === previewClientId) ?? null,
-    [clients, previewClientId]
+    () => emailClients.find((c) => c.id === previewClientId) ?? null,
+    [emailClients, previewClientId]
   );
 
   const toggleSort = (key: SortKey) => {
@@ -148,10 +194,10 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
   const filteredAndSorted = useMemo(() => {
     const q = search.trim().toLowerCase();
 
-    const filtered = clients.filter((client) => {
+    const filtered = activeEmailClients.filter((client) => {
       const days = getDaysWithoutReply(client.date_sent, client.status);
 
-      if (activeFilter === "Scheduled" && !client.scheduled_email_date) return false;
+      if (activeFilter === "Scheduled" && client.status !== "Scheduled") return false;
       if (activeFilter === "Awaiting Reply" && days === null) return false;
       if (activeFilter === "Needs Follow-Up (3d+)" && (days === null || days < 3))
         return false;
@@ -203,7 +249,7 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
         }
       }
     });
-  }, [clients, search, activeFilter, sortKey, sortDir]);
+  }, [activeEmailClients, search, activeFilter, sortKey, sortDir]);
 
   const handleInlineStatusChange = async (
     client: ClientRecord,
@@ -391,16 +437,20 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
 
   const filterCounts = useMemo(() => {
     const counts: Record<QuickFilter, number> = {
-      All: clients.length,
-      Scheduled: clients.filter((c) => Boolean(c.scheduled_email_date)).length,
+      All: activeEmailClients.length,
+      Scheduled: activeEmailClients.filter((c) => c.status === "Scheduled").length,
       "Awaiting Reply": kpis.awaitingReply,
       "Needs Follow-Up (3d+)": kpis.overdueFollowups,
       Accepted: kpis.acceptedDeals,
-      "Northstar-HR": clients.filter((c) => c.demo_app_sent === "Northstar-HR").length,
-      "Kestrel HR": clients.filter((c) => c.demo_app_sent === "Kestrel HR").length,
+      "Northstar-HR": activeEmailClients.filter(
+        (c) => c.demo_app_sent === "Northstar-HR"
+      ).length,
+      "Kestrel HR": activeEmailClients.filter(
+        (c) => c.demo_app_sent === "Kestrel HR"
+      ).length,
     };
     return counts;
-  }, [clients, kpis]);
+  }, [activeEmailClients, kpis]);
 
   return (
     <div className="space-y-6">
@@ -422,45 +472,66 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
         }}
       />
 
-      {/* Top KPI Bar */}
-      <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-5">
+      {/* Dynamic KPI Bar */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Total Logged</span>
+            <span className="text-xs font-medium text-slate-500">Clients Logged</span>
             <Users className="h-4 w-4 text-slate-400" />
           </div>
           <p className="mt-2 text-2xl font-semibold tracking-tight text-slate-900">
-            {kpis.totalLogged}
+            {kpis.clientLoggedCount}
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-400">
+            {kpis.totalLogged} total incl. declined
           </p>
         </div>
 
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Awaiting Reply</span>
-            <Clock className="h-4 w-4 text-blue-500" />
+            <span className="text-xs font-medium text-slate-500">Emails Drafted</span>
+            <FileText className="h-4 w-4 text-slate-500" />
           </div>
           <p className="mt-2 text-2xl font-semibold tracking-tight text-slate-900">
-            {kpis.awaitingReply}
+            {kpis.draftedCount}
+          </p>
+          {kpis.scheduledCount > 0 && (
+            <p className="mt-0.5 text-[11px] font-medium text-violet-600">
+              {kpis.scheduledCount} scheduled
+            </p>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">Emails Sent</span>
+            <Send className="h-4 w-4 text-blue-500" />
+          </div>
+          <p className="mt-2 text-2xl font-semibold tracking-tight text-blue-700">
+            {kpis.emailsSentCount}
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-400">
+            {kpis.awaitingReply} awaiting ·{" "}
+            <span className={kpis.overdueFollowups > 0 ? "font-semibold text-amber-600" : ""}>
+              {kpis.overdueFollowups} overdue
+            </span>
           </p>
         </div>
 
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">
-              Overdue (3+ days)
-            </span>
-            <AlertCircle
-              className={`h-4 w-4 ${
-                kpis.overdueFollowups > 0 ? "text-amber-500" : "text-slate-400"
-              }`}
-            />
+            <span className="text-xs font-medium text-slate-500">Emails Declined</span>
+            <Ban className="h-4 w-4 text-rose-500" />
           </div>
           <p
             className={`mt-2 text-2xl font-semibold tracking-tight ${
-              kpis.overdueFollowups > 0 ? "text-amber-600" : "text-slate-900"
+              kpis.declinedCount > 0 ? "text-rose-600" : "text-slate-900"
             }`}
           >
-            {kpis.overdueFollowups}
+            {kpis.declinedCount}
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-400">
+            Moved to Declined Mails
           </p>
         </div>
 
@@ -472,23 +543,24 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
           <p className="mt-2 text-2xl font-semibold tracking-tight text-emerald-700">
             {kpis.acceptedDeals}
           </p>
+          {kpis.acceptedValue > 0 && (
+            <p className="mt-0.5 text-[11px] font-medium text-emerald-600">
+              {formatCurrency(kpis.acceptedValue)} won
+            </p>
+          )}
         </div>
 
-        <div className="col-span-2 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card sm:col-span-1">
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">
-              Total Pipeline Value
-            </span>
+            <span className="text-xs font-medium text-slate-500">Pipeline Value</span>
             <DollarSign className="h-4 w-4 text-indigo-500" />
           </div>
           <p className="mt-2 text-2xl font-semibold tracking-tight text-slate-900">
             {formatCurrency(kpis.totalPipelineValue)}
           </p>
-          {kpis.acceptedValue > 0 && (
-            <p className="mt-0.5 text-[11px] font-medium text-emerald-600">
-              {formatCurrency(kpis.acceptedValue)} accepted
-            </p>
-          )}
+          <p className="mt-0.5 text-[11px] text-slate-400">
+            Active email deals
+          </p>
         </div>
       </div>
 
@@ -898,6 +970,23 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
                               <X className="h-3.5 w-3.5" />
                             </button>
                           </div>
+                        ) : ["Sent", "Followed Up", "Replied", "Demo Booked", "Proposal Sent", "Accepted"].includes(
+                            client.status
+                          ) ? (
+                          <div className="flex flex-col items-start gap-0.5">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
+                              <Send className="h-3 w-3" />
+                              Sent
+                            </span>
+                            <span className="pl-1 text-[10px] text-slate-400">
+                              {formatShortDate(
+                                client.scheduled_email_date || client.date_sent
+                              )}
+                              {client.scheduled_email_time
+                                ? ` · ${formatTime12h(client.scheduled_email_time)}`
+                                : ""}
+                            </span>
+                          </div>
                         ) : client.scheduled_email_date ? (
                           (() => {
                             const todayIso = getTodayIso();
@@ -1122,6 +1211,103 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
           </table>
         </div>
       </div>
+
+      {/* Declined Mails Separate Section */}
+      {declinedEmailClients.length > 0 && (
+        <div className="overflow-hidden rounded-3xl border border-rose-200/80 bg-white shadow-card">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rose-100 bg-rose-50/50 px-5 py-3.5">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-rose-100 text-rose-600">
+                <Ban className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-rose-900">
+                  Declined Mails ({declinedEmailClients.length})
+                </h2>
+                <p className="text-xs text-rose-700/75">
+                  Hidden from the active Master Table and Batches, still counted in total logged clients.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="divide-y divide-slate-100">
+            {declinedEmailClients.map((client) => (
+              <div
+                key={client.id}
+                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-slate-50/80"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-slate-800">
+                      {client.company_name}
+                    </span>
+                    <span className="text-xs text-slate-500">
+                      · {client.client_name}
+                    </span>
+                    <span
+                      className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${getDemoAppBadgeClasses(
+                        client.demo_app_sent
+                      )}`}
+                    >
+                      {client.demo_app_sent}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-slate-400">
+                    {client.client_email && <span>{client.client_email}</span>}
+                    <span>Logged {formatShortDate(client.date_sent)}</span>
+                    {client.notes && (
+                      <span className="max-w-xs truncate">{client.notes}</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <select
+                    aria-label={`Status for ${client.company_name}`}
+                    value={client.status}
+                    onChange={(e) =>
+                      handleInlineStatusChange(
+                        client,
+                        e.target.value as ClientStatus
+                      )
+                    }
+                    className={`cursor-pointer rounded-xl border px-2.5 py-1.5 text-xs font-medium transition ${getStatusSelectClasses(
+                      client.status
+                    )}`}
+                  >
+                    {CLIENT_STATUS_OPTIONS.map((opt) => (
+                      <option
+                        key={opt}
+                        value={opt}
+                        className="bg-white text-slate-900"
+                      >
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setEditingClient(client)}
+                    className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-800"
+                    title="Edit"
+                  >
+                    <Pencil className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(client)}
+                    className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                    title="Delete"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* 1-Click PDF Preview Modal */}
       <PdfPreviewModal

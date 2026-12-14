@@ -35,6 +35,7 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
   const [clientEmail, setClientEmail] = useState("");
   const [ccEmail, setCcEmail] = useState("");
   const [bccEmail, setBccEmail] = useState("");
+  const [linkedinUrl, setLinkedinUrl] = useState("");
   const [demoAppSent, setDemoAppSent] = useState<DemoAppOption>("Northstar-HR");
   const [dateSent, setDateSent] = useState("");
   const [status, setStatus] = useState<ClientStatus>("Sent");
@@ -59,6 +60,7 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
     setClientEmail(client.client_email);
     setCcEmail(client.cc_email || "");
     setBccEmail(client.bcc_email || "");
+    setLinkedinUrl(client.linkedin_url || "");
     setDemoAppSent(client.demo_app_sent);
     setDateSent(client.date_sent);
     setStatus(client.status);
@@ -112,6 +114,7 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
         client_email: clientEmail.trim(),
         cc_email: ccEmail.trim(),
         bcc_email: bccEmail.trim(),
+        linkedin_url: linkedinUrl.trim(),
         demo_app_sent: demoAppSent,
         date_sent: isDueNow ? scheduledEmailDate : dateSent,
         status: isDueNow ? "Sent" : status,
@@ -255,6 +258,19 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
               />
             </div>
           </div>
+
+          {client.channel === "linkedin" && (
+            <div>
+              <label className="label-apple">LinkedIn Profile URL</label>
+              <input
+                type="url"
+                value={linkedinUrl}
+                onChange={(e) => setLinkedinUrl(e.target.value)}
+                placeholder="https://www.linkedin.com/in/..."
+                className="input-apple"
+              />
+            </div>
+          )}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>

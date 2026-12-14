@@ -11,11 +11,13 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", str(PROJECT_ROOT))).resolve()
 DB_PATH = DATA_DIR / "outreach_tracker.db"
 PDF_UPLOAD_DIR = DATA_DIR / "uploads" / "pdfs"
+VAULT_UPLOAD_DIR = DATA_DIR / "uploads" / "vault"
 
 
 def ensure_directories() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     PDF_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    VAULT_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def get_connection() -> sqlite3.Connection:
@@ -87,13 +89,85 @@ def init_db() -> None:
                 gmail_sync_status TEXT,
                 gmail_last_synced_at TEXT,
                 batch_id INTEGER,
+                channel TEXT NOT NULL DEFAULT 'email',
+                linkedin_url TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
             """
         )
 
-        # 3. App settings table (stores persistent Gmail sync token & last sync info)
+        # 3. Vault Links table (Demo YouTube video, YouTube profile, Gmail, LinkedIn, etc.)
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS vault_links (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                label TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'other',
+                url TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        link_count = conn.execute("SELECT COUNT(*) AS cnt FROM vault_links").fetchone()["cnt"]
+        if link_count == 0:
+            default_links = [
+                ("Demo YouTube Video", "demo", "", "Main product demo video link", 1),
+                ("YouTube Channel", "youtube", "", "Your YouTube profile / channel", 2),
+                ("Gmail Profile", "gmail", "https://mail.google.com/mail/?authuser=aeonnirvana@gmail.com", "aeonnirvana@gmail.com", 3),
+                ("LinkedIn Profile", "linkedin", "", "Your LinkedIn profile URL", 4),
+            ]
+            for label, category, url, notes, order in default_links:
+                conn.execute(
+                    """
+                    INSERT INTO vault_links (label, category, url, notes, sort_order, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (label, category, url, notes, order, now),
+                )
+
+        # 4. Vault Folders table (9 renamable document vault cards)
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS vault_folders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                slot_index INTEGER NOT NULL UNIQUE,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        for slot in range(1, 10):
+            exists = conn.execute(
+                "SELECT id FROM vault_folders WHERE slot_index = ?", (slot,)
+            ).fetchone()
+            if exists is None:
+                conn.execute(
+                    """
+                    INSERT INTO vault_folders (slot_index, name, description, created_at)
+                    VALUES (?, ?, '', ?)
+                    """,
+                    (slot, f"Vault {slot}", now),
+                )
+
+        # 5. Vault Files table (up to 15 PDFs per folder, large file support)
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS vault_files (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                folder_id INTEGER NOT NULL,
+                stored_filename TEXT NOT NULL,
+                original_name TEXT NOT NULL,
+                file_size_bytes INTEGER NOT NULL DEFAULT 0,
+                uploaded_at TEXT NOT NULL
+            )
+            """
+        )
+
+        # 6. App settings table (stores persistent Gmail sync token & last sync info)
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS app_settings (
@@ -134,6 +208,10 @@ def init_db() -> None:
             conn.execute("ALTER TABLE clients ADD COLUMN cc_email TEXT NOT NULL DEFAULT ''")
         if "bcc_email" not in existing_cols:
             conn.execute("ALTER TABLE clients ADD COLUMN bcc_email TEXT NOT NULL DEFAULT ''")
+        if "channel" not in existing_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN channel TEXT NOT NULL DEFAULT 'email'")
+        if "linkedin_url" not in existing_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN linkedin_url TEXT NOT NULL DEFAULT ''")
 
         # Move all unassigned existing clients into Batch 1
         conn.execute(

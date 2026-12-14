@@ -95,9 +95,17 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
     [batches, activeBatchId]
   );
 
+  const activeEmailClients = useMemo(
+    () =>
+      clients.filter(
+        (c) => (c.channel || "email") === "email" && c.status !== "Declined"
+      ),
+    [clients]
+  );
+
   const batchClients = useMemo(
-    () => clients.filter((c) => c.batch_id === activeBatchId),
-    [clients, activeBatchId]
+    () => activeEmailClients.filter((c) => c.batch_id === activeBatchId),
+    [activeEmailClients, activeBatchId]
   );
 
   const otherBatches = useMemo(
@@ -274,7 +282,9 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
         {batches.map((batch) => {
           const isSelected = batch.id === activeBatchId;
-          const itemsInBatch = clients.filter((c) => c.batch_id === batch.id);
+          const itemsInBatch = activeEmailClients.filter(
+            (c) => c.batch_id === batch.id
+          );
           const accepted = itemsInBatch.filter((c) => c.status === "Accepted").length;
           const pipeline = itemsInBatch.reduce(
             (sum, c) =>

@@ -7,6 +7,8 @@ import {
   ChevronUp,
   FolderPlus,
   Layers,
+  Linkedin,
+  Mail,
   Plus,
   RotateCcw,
 } from "lucide-react";
@@ -18,6 +20,7 @@ import {
   ClientStatus,
   DEMO_APP_OPTIONS,
   DemoAppOption,
+  OutreachChannel,
   PAYMENT_STATUS_OPTIONS,
   PaymentStatus,
 } from "../types";
@@ -55,9 +58,11 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
   onNotify,
 }) => {
   const [clientName, setClientName] = useState("");
+  const [channel, setChannel] = useState<OutreachChannel>("email");
   const [clientEmail, setClientEmail] = useState("");
   const [ccEmail, setCcEmail] = useState("");
   const [bccEmail, setBccEmail] = useState("");
+  const [linkedinUrl, setLinkedinUrl] = useState("");
   const [companyName, setCompanyName] = useState("");
   const [demoAppSent, setDemoAppSent] = useState<DemoAppOption>("Northstar-HR");
   const [dateSent, setDateSent] = useState<string>(getTodayIso());
@@ -91,6 +96,7 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
     setClientEmail("");
     setCcEmail("");
     setBccEmail("");
+    setLinkedinUrl("");
     setCompanyName("");
     setDemoAppSent("Northstar-HR");
     setDateSent(getTodayIso());
@@ -131,9 +137,9 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
 
       const payload: ClientCreatePayload = {
         client_name: clientName.trim(),
-        client_email: clientEmail.trim(),
-        cc_email: ccEmail.trim(),
-        bcc_email: bccEmail.trim(),
+        client_email: channel === "email" ? clientEmail.trim() : "",
+        cc_email: channel === "email" ? ccEmail.trim() : "",
+        bcc_email: channel === "email" ? bccEmail.trim() : "",
         company_name: companyName.trim(),
         demo_app_sent: demoAppSent,
         date_sent: isDueNow ? scheduledEmailDate : dateSent || getTodayIso(),
@@ -146,12 +152,17 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
           ? Number(monthlyRetainerUsd)
           : null,
         payment_status: paymentStatus,
-        scheduled_email_date: emailScheduled && scheduledEmailDate ? scheduledEmailDate : null,
+        scheduled_email_date:
+          channel === "email" && emailScheduled && scheduledEmailDate
+            ? scheduledEmailDate
+            : null,
         scheduled_email_time:
-          emailScheduled && scheduledEmailDate && scheduledEmailTime
+          channel === "email" && emailScheduled && scheduledEmailDate && scheduledEmailTime
             ? scheduledEmailTime
             : null,
         batch_id: selectedBatchId,
+        channel,
+        linkedin_url: channel === "linkedin" ? linkedinUrl.trim() : "",
       };
 
       let created = await createClient(payload);
@@ -282,68 +293,187 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-            <div>
-              <label htmlFor="client-email" className="label-apple">
-                Main Email (To)
-              </label>
-              <input
-                id="client-email"
-                type="email"
-                value={clientEmail}
-                onChange={(e) => setClientEmail(e.target.value)}
-                placeholder="sarah@acmestaffing.com"
-                className="input-apple"
-              />
+          {/* Email Outreach Section */}
+          <div
+            className={`space-y-4 rounded-2xl border p-4 transition ${
+              channel === "email"
+                ? "border-slate-200 bg-white"
+                : "border-slate-100 bg-slate-50/60 opacity-60"
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setChannel("email")}
+                className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-700"
+              >
+                <Mail className="h-3.5 w-3.5 text-blue-600" />
+                Email Outreach Details
+              </button>
+              {channel === "email" ? (
+                <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700">
+                  Active · Saves to Email Master Table
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setChannel("email")}
+                  className="text-xs font-medium text-blue-600 hover:underline"
+                >
+                  Use Email instead
+                </button>
+              )}
             </div>
 
-            <div>
-              <label htmlFor="demo-app" className="label-apple">
-                Demo App Sent
-              </label>
-              <select
-                id="demo-app"
-                value={demoAppSent}
-                onChange={(e) => setDemoAppSent(e.target.value as DemoAppOption)}
-                className="input-apple"
-              >
-                {DEMO_APP_OPTIONS.map((app) => (
-                  <option key={app} value={app}>
-                    {app}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {channel === "email" && (
+              <>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="client-email" className="label-apple">
+                      Main Email (To)
+                    </label>
+                    <input
+                      id="client-email"
+                      type="email"
+                      value={clientEmail}
+                      onChange={(e) => setClientEmail(e.target.value)}
+                      placeholder="sarah@acmestaffing.com"
+                      className="input-apple"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="demo-app" className="label-apple">
+                      Demo App Sent
+                    </label>
+                    <select
+                      id="demo-app"
+                      value={demoAppSent}
+                      onChange={(e) => setDemoAppSent(e.target.value as DemoAppOption)}
+                      className="input-apple"
+                    >
+                      {DEMO_APP_OPTIONS.map((app) => (
+                        <option key={app} value={app}>
+                          {app}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="cc-email" className="label-apple">
+                      CC Email(s){" "}
+                      <span className="font-normal text-slate-400">
+                        (optional, comma-separated)
+                      </span>
+                    </label>
+                    <input
+                      id="cc-email"
+                      type="text"
+                      value={ccEmail}
+                      onChange={(e) => setCcEmail(e.target.value)}
+                      placeholder="ops@acmestaffing.com, vp@acmestaffing.com"
+                      className="input-apple"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="bcc-email" className="label-apple">
+                      BCC Email(s){" "}
+                      <span className="font-normal text-slate-400">
+                        (optional, comma-separated)
+                      </span>
+                    </label>
+                    <input
+                      id="bcc-email"
+                      type="text"
+                      value={bccEmail}
+                      onChange={(e) => setBccEmail(e.target.value)}
+                      placeholder="archive@yourcompany.com"
+                      className="input-apple"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
           </div>
 
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-            <div>
-              <label htmlFor="cc-email" className="label-apple">
-                CC Email(s) <span className="font-normal text-slate-400">(optional, comma-separated)</span>
-              </label>
-              <input
-                id="cc-email"
-                type="text"
-                value={ccEmail}
-                onChange={(e) => setCcEmail(e.target.value)}
-                placeholder="ops@acmestaffing.com, vp@acmestaffing.com"
-                className="input-apple"
-              />
+          {/* Separate LinkedIn DM Tab right below Email boxes */}
+          <div
+            className={`rounded-2xl border p-4 transition ${
+              channel === "linkedin"
+                ? "border-sky-300 bg-sky-50/40 ring-2 ring-sky-500/15"
+                : "border-slate-200/80 bg-slate-50/70 hover:border-sky-200"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setChannel((prev) => (prev === "linkedin" ? "email" : "linkedin"))
+                }
+                className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800"
+              >
+                <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#0A66C2] text-white">
+                  <Linkedin className="h-3.5 w-3.5" />
+                </span>
+                <span>Not an email? Log for LinkedIn DM instead</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setChannel((prev) => (prev === "linkedin" ? "email" : "linkedin"))
+                }
+                className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                  channel === "linkedin"
+                    ? "bg-[#0A66C2] text-white"
+                    : "bg-white text-slate-600 ring-1 ring-slate-200 hover:text-[#0A66C2]"
+                }`}
+              >
+                {channel === "linkedin"
+                  ? "LinkedIn DM Active · Saves to LinkedIn Tab"
+                  : "Switch to LinkedIn DM"}
+              </button>
             </div>
 
-            <div>
-              <label htmlFor="bcc-email" className="label-apple">
-                BCC Email(s) <span className="font-normal text-slate-400">(optional, comma-separated)</span>
-              </label>
-              <input
-                id="bcc-email"
-                type="text"
-                value={bccEmail}
-                onChange={(e) => setBccEmail(e.target.value)}
-                placeholder="archive@yourcompany.com"
-                className="input-apple"
-              />
-            </div>
+            {channel === "linkedin" && (
+              <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="linkedin-url" className="label-apple">
+                    LinkedIn Profile URL <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    id="linkedin-url"
+                    type="url"
+                    required={channel === "linkedin"}
+                    value={linkedinUrl}
+                    onChange={(e) => setLinkedinUrl(e.target.value)}
+                    placeholder="https://www.linkedin.com/in/sarah-jenkins/"
+                    className="input-apple"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="demo-app-li" className="label-apple">
+                    Demo App Sent
+                  </label>
+                  <select
+                    id="demo-app-li"
+                    value={demoAppSent}
+                    onChange={(e) => setDemoAppSent(e.target.value as DemoAppOption)}
+                    className="input-apple"
+                  >
+                    {DEMO_APP_OPTIONS.map((app) => (
+                      <option key={app} value={app}>
+                        {app}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">

@@ -13,7 +13,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from database import PDF_UPLOAD_DIR, PROJECT_ROOT, get_connection, init_db, row_to_dict
+from database import (
+    PDF_UPLOAD_DIR,
+    PROJECT_ROOT,
+    VAULT_UPLOAD_DIR,
+    get_connection,
+    init_db,
+    row_to_dict,
+)
 from schemas import (
     BatchCreate,
     BatchOut,
@@ -25,6 +32,9 @@ from schemas import (
     ClientOut,
     ClientUpdate,
     GmailSyncPayload,
+    VaultFolderUpdate,
+    VaultLinkCreate,
+    VaultLinkUpdate,
 )
 from gmail_sync import build_apps_script
 from sheets_export import build_styled_sheets_workbook
@@ -454,8 +464,9 @@ def create_client(payload: ClientCreate) -> dict[str, Any]:
                 client_name, client_email, cc_email, bcc_email, company_name, demo_app_sent,
                 date_sent, status, notes, plan_scope, deal_value_usd,
                 payment_split, monthly_retainer_usd, payment_status,
-                scheduled_email_date, scheduled_email_time, batch_id, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                scheduled_email_date, scheduled_email_time, batch_id, channel, linkedin_url,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 payload.client_name.strip(),
@@ -475,6 +486,8 @@ def create_client(payload: ClientCreate) -> dict[str, Any]:
                 payload.scheduled_email_date,
                 payload.scheduled_email_time,
                 target_batch_id,
+                payload.channel,
+                payload.linkedin_url.strip(),
                 now,
                 now,
             ),
@@ -541,6 +554,7 @@ def bulk_update_clients(payload: BulkUpdateRequest) -> List[dict[str, Any]]:
                 "notes",
                 "plan_scope",
                 "payment_split",
+                "linkedin_url",
             ):
                 if key in updates and isinstance(updates[key], str):
                     updates[key] = updates[key].strip()
@@ -583,6 +597,7 @@ def update_client(client_id: int, payload: ClientUpdate) -> dict[str, Any]:
         "notes",
         "plan_scope",
         "payment_split",
+        "linkedin_url",
     ):
         if key in updates and isinstance(updates[key], str):
             updates[key] = updates[key].strip()
@@ -779,6 +794,264 @@ def export_clients_sheets() -> Response:
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+# ── Vault API (Profiles/Links + 9 Document Vault Cards, up to 15 PDFs / 100 MB each) ──
+
+MAX_VAULT_FILES_PER_FOLDER = 15
+MAX_VAULT_FILE_BYTES = 100 * 1024 * 1024  # 100 MB per PDF
+
+
+def _delete_vault_file_disk(stored_filename: Optional[str]) -> None:
+    if not stored_filename:
+        return
+    target = (VAULT_UPLOAD_DIR / stored_filename).resolve()
+    if target.parent == VAULT_UPLOAD_DIR.resolve() and target.exists():
+        try:
+            target.unlink()
+        except OSError:
+            pass
+
+
+@app.get("/api/vault")
+def get_vault() -> dict[str, Any]:
+    with get_connection() as conn:
+        links = [
+            row_to_dict(r)
+            for r in conn.execute(
+                "SELECT * FROM vault_links ORDER BY sort_order ASC, id ASC"
+            ).fetchall()
+        ]
+        folders_raw = [
+            row_to_dict(r)
+            for r in conn.execute(
+                "SELECT * FROM vault_folders ORDER BY slot_index ASC"
+            ).fetchall()
+        ]
+        files_raw = [
+            row_to_dict(r)
+            for r in conn.execute(
+                "SELECT * FROM vault_files ORDER BY uploaded_at DESC, id DESC"
+            ).fetchall()
+        ]
+
+    files_by_folder: dict[int, List[dict[str, Any]]] = {}
+    for f in files_raw:
+        files_by_folder.setdefault(int(f["folder_id"]), []).append(f)
+
+    folders = []
+    for folder in folders_raw:
+        folder["files"] = files_by_folder.get(int(folder["id"]), [])
+        folders.append(folder)
+
+    return {
+        "links": links,
+        "folders": folders,
+        "max_files_per_folder": MAX_VAULT_FILES_PER_FOLDER,
+        "max_file_size_mb": MAX_VAULT_FILE_BYTES // (1024 * 1024),
+    }
+
+
+@app.post("/api/vault/links", status_code=201)
+def create_vault_link(payload: VaultLinkCreate) -> dict[str, Any]:
+    now = _utc_now_iso()
+    with get_connection() as conn:
+        max_order = conn.execute(
+            "SELECT COALESCE(MAX(sort_order), 0) AS m FROM vault_links"
+        ).fetchone()["m"]
+        cur = conn.execute(
+            """
+            INSERT INTO vault_links (label, category, url, notes, sort_order, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                payload.label.strip(),
+                payload.category,
+                payload.url.strip(),
+                payload.notes.strip(),
+                int(max_order) + 1,
+                now,
+            ),
+        )
+        link_id = cur.lastrowid
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM vault_links WHERE id = ?", (link_id,)
+        ).fetchone()
+    return row_to_dict(row)
+
+
+@app.patch("/api/vault/links/{link_id}")
+def update_vault_link(link_id: int, payload: VaultLinkUpdate) -> dict[str, Any]:
+    updates = payload.model_dump(exclude_unset=True)
+    with get_connection() as conn:
+        existing = conn.execute(
+            "SELECT * FROM vault_links WHERE id = ?", (link_id,)
+        ).fetchone()
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Vault link not found.")
+        if updates:
+            for k in ("label", "url", "notes"):
+                if k in updates and isinstance(updates[k], str):
+                    updates[k] = updates[k].strip()
+            cols = ", ".join(f"{col} = ?" for col in updates.keys())
+            conn.execute(
+                f"UPDATE vault_links SET {cols} WHERE id = ?",
+                list(updates.values()) + [link_id],
+            )
+            conn.commit()
+        row = conn.execute(
+            "SELECT * FROM vault_links WHERE id = ?", (link_id,)
+        ).fetchone()
+    return row_to_dict(row)
+
+
+@app.delete("/api/vault/links/{link_id}", status_code=204, response_class=Response)
+def delete_vault_link(link_id: int) -> Response:
+    with get_connection() as conn:
+        conn.execute("DELETE FROM vault_links WHERE id = ?", (link_id,))
+        conn.commit()
+    return Response(status_code=204)
+
+
+@app.patch("/api/vault/folders/{folder_id}")
+def update_vault_folder(folder_id: int, payload: VaultFolderUpdate) -> dict[str, Any]:
+    updates = payload.model_dump(exclude_unset=True)
+    with get_connection() as conn:
+        existing = conn.execute(
+            "SELECT * FROM vault_folders WHERE id = ?", (folder_id,)
+        ).fetchone()
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Vault folder not found.")
+        if updates:
+            for k in ("name", "description"):
+                if k in updates and isinstance(updates[k], str):
+                    updates[k] = updates[k].strip()
+            cols = ", ".join(f"{col} = ?" for col in updates.keys())
+            conn.execute(
+                f"UPDATE vault_folders SET {cols} WHERE id = ?",
+                list(updates.values()) + [folder_id],
+            )
+            conn.commit()
+        folder = row_to_dict(
+            conn.execute("SELECT * FROM vault_folders WHERE id = ?", (folder_id,)).fetchone()
+        )
+        folder["files"] = [
+            row_to_dict(r)
+            for r in conn.execute(
+                "SELECT * FROM vault_files WHERE folder_id = ? ORDER BY uploaded_at DESC, id DESC",
+                (folder_id,),
+            ).fetchall()
+        ]
+    return folder
+
+
+@app.post("/api/vault/folders/{folder_id}/files", status_code=201)
+async def upload_vault_file(
+    folder_id: int, file: UploadFile = File(...)
+) -> dict[str, Any]:
+    with get_connection() as conn:
+        folder = conn.execute(
+            "SELECT * FROM vault_folders WHERE id = ?", (folder_id,)
+        ).fetchone()
+        if folder is None:
+            raise HTTPException(status_code=404, detail="Vault folder not found.")
+        count = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM vault_files WHERE folder_id = ?", (folder_id,)
+        ).fetchone()["cnt"]
+        if int(count) >= MAX_VAULT_FILES_PER_FOLDER:
+            raise HTTPException(
+                status_code=400,
+                detail=f"This vault card already has {MAX_VAULT_FILES_PER_FOLDER} PDFs (maximum).",
+            )
+
+    original_name = file.filename or "document.pdf"
+    if not original_name.lower().endswith(".pdf") and file.content_type != "application/pdf":
+        raise HTTPException(status_code=400, detail="Only PDF files are supported.")
+
+    VAULT_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    safe_original = _sanitize_filename(original_name)
+    stored_name = f"v{folder_id}_{uuid.uuid4().hex[:10]}_{safe_original}"
+    target_path = VAULT_UPLOAD_DIR / stored_name
+
+    # Stream file in 1 MB chunks to handle large PDFs cleanly up to 100 MB
+    total_bytes = 0
+    first_chunk_checked = False
+    try:
+        with target_path.open("wb") as out_f:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                if not first_chunk_checked:
+                    first_chunk_checked = True
+                    if not chunk[:5].startswith(b"%PDF-"):
+                        raise HTTPException(
+                            status_code=400, detail="File is not a valid PDF document."
+                        )
+                total_bytes += len(chunk)
+                if total_bytes > MAX_VAULT_FILE_BYTES:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"PDF exceeds {MAX_VAULT_FILE_BYTES // (1024 * 1024)} MB limit.",
+                    )
+                out_f.write(chunk)
+    except HTTPException:
+        _delete_vault_file_disk(stored_name)
+        raise
+
+    if total_bytes == 0:
+        _delete_vault_file_disk(stored_name)
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+    now = _utc_now_iso()
+    with get_connection() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO vault_files (folder_id, stored_filename, original_name, file_size_bytes, uploaded_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (folder_id, stored_name, original_name, total_bytes, now),
+        )
+        file_id = cur.lastrowid
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM vault_files WHERE id = ?", (file_id,)
+        ).fetchone()
+    return row_to_dict(row)
+
+
+@app.get("/api/vault/files/{file_id}")
+def get_vault_file(file_id: int, download: bool = Query(default=False)) -> FileResponse:
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM vault_files WHERE id = ?", (file_id,)
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Vault file not found.")
+    item = row_to_dict(row)
+    target_path = (VAULT_UPLOAD_DIR / item["stored_filename"]).resolve()
+    if target_path.parent != VAULT_UPLOAD_DIR.resolve() or not target_path.exists():
+        raise HTTPException(status_code=404, detail="PDF file not found on disk.")
+    disposition = "attachment" if download else "inline"
+    return FileResponse(
+        path=target_path,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'{disposition}; filename="{item["original_name"]}"'},
+    )
+
+
+@app.delete("/api/vault/files/{file_id}", status_code=204, response_class=Response)
+def delete_vault_file(file_id: int) -> Response:
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT stored_filename FROM vault_files WHERE id = ?", (file_id,)
+        ).fetchone()
+        if row is not None:
+            _delete_vault_file_disk(row["stored_filename"])
+            conn.execute("DELETE FROM vault_files WHERE id = ?", (file_id,))
+            conn.commit()
+    return Response(status_code=204)
 
 
 # Serve built frontend in production / single-process launch

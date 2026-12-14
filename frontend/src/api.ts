@@ -3,6 +3,11 @@ import {
   ClientCreatePayload,
   ClientRecord,
   ClientUpdatePayload,
+  VaultData,
+  VaultFile,
+  VaultFolder,
+  VaultLink,
+  VaultLinkCategory,
 } from "./types";
 
 async function parseError(res: Response): Promise<string> {
@@ -163,4 +168,90 @@ export function getExportCsvUrl(): string {
 
 export function getExportSheetsUrl(): string {
   return "/api/export/sheets";
+}
+
+// ── Vault API ────────────────────────────────────────────────────────────────
+
+export async function fetchVault(): Promise<VaultData> {
+  const res = await fetch("/api/vault");
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function createVaultLink(payload: {
+  label: string;
+  category: VaultLinkCategory;
+  url: string;
+  notes: string;
+}): Promise<VaultLink> {
+  const res = await fetch("/api/vault/links", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function updateVaultLink(
+  id: number,
+  payload: Partial<{
+    label: string;
+    category: VaultLinkCategory;
+    url: string;
+    notes: string;
+  }>
+): Promise<VaultLink> {
+  const res = await fetch(`/api/vault/links/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function deleteVaultLink(id: number): Promise<void> {
+  const res = await fetch(`/api/vault/links/${id}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(await parseError(res));
+}
+
+export async function updateVaultFolder(
+  id: number,
+  payload: { name?: string; description?: string }
+): Promise<VaultFolder> {
+  const res = await fetch(`/api/vault/folders/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function uploadVaultFile(
+  folderId: number,
+  file: File
+): Promise<VaultFile> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(`/api/vault/folders/${folderId}/files`, {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function deleteVaultFile(fileId: number): Promise<void> {
+  const res = await fetch(`/api/vault/files/${fileId}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(await parseError(res));
+}
+
+export function getVaultFilePreviewUrl(fileId: number): string {
+  return `/api/vault/files/${fileId}`;
+}
+
+export function getVaultFileDownloadUrl(fileId: number): string {
+  return `/api/vault/files/${fileId}?download=1`;
 }
