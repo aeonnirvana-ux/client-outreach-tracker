@@ -140,6 +140,17 @@ def init_db() -> None:
             "UPDATE clients SET batch_id = ? WHERE batch_id IS NULL",
             (default_batch_id,),
         )
+        # Promote any existing Drafted clients that already have a scheduled date to Scheduled
+        conn.execute(
+            """
+            UPDATE clients
+            SET status = 'Scheduled', updated_at = ?
+            WHERE status = 'Drafted'
+              AND scheduled_email_date IS NOT NULL
+              AND TRIM(scheduled_email_date) != ''
+            """,
+            (now,),
+        )
         conn.commit()
 
 
