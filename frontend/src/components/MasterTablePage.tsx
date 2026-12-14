@@ -245,15 +245,23 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
 
       if (newDate) {
         if (isScheduledTimeDue(newDate, newTime || "09:00")) {
-          if (client.status === "Drafted" || client.status === "Scheduled") {
+          if (
+            client.status === "Client Logged" ||
+            client.status === "Drafted" ||
+            client.status === "Scheduled"
+          ) {
             payload.status = "Sent";
             payload.date_sent = newDate;
           }
-        } else if (client.status === "Drafted" || client.status === "Sent") {
+        } else if (
+          client.status === "Client Logged" ||
+          client.status === "Drafted" ||
+          client.status === "Sent"
+        ) {
           payload.status = "Scheduled";
         }
       } else if (client.status === "Scheduled") {
-        payload.status = "Drafted";
+        payload.status = "Client Logged";
       }
 
       const updated = await updateClient(client.id, payload);
@@ -942,7 +950,11 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
                       <td className="whitespace-nowrap px-3 py-3.5 align-top">
                         {days === null ? (
                           <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-400">
-                            {client.status === "Drafted" ? "Draft" : "—"}
+                            {client.status === "Client Logged"
+                              ? "Logged"
+                              : client.status === "Drafted"
+                              ? "Draft"
+                              : "—"}
                           </span>
                         ) : days >= 7 ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700 ring-1 ring-inset ring-rose-600/20">

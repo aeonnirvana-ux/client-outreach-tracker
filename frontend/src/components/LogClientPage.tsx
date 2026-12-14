@@ -61,7 +61,7 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
   const [companyName, setCompanyName] = useState("");
   const [demoAppSent, setDemoAppSent] = useState<DemoAppOption>("Northstar-HR");
   const [dateSent, setDateSent] = useState<string>(getTodayIso());
-  const [status, setStatus] = useState<ClientStatus>("Sent");
+  const [status, setStatus] = useState<ClientStatus>("Client Logged");
   const [emailScheduled, setEmailScheduled] = useState(false);
   const [scheduledEmailDate, setScheduledEmailDate] = useState<string>(getTomorrowIso());
   const [scheduledEmailTime, setScheduledEmailTime] = useState<string>("09:00");
@@ -94,7 +94,7 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
     setCompanyName("");
     setDemoAppSent("Northstar-HR");
     setDateSent(getTodayIso());
-    setStatus("Sent");
+    setStatus("Client Logged");
     setEmailScheduled(false);
     setScheduledEmailDate(getTomorrowIso());
     setScheduledEmailTime("09:00");
@@ -124,7 +124,8 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
 
       const effectiveStatus: ClientStatus = isDueNow
         ? "Sent"
-        : emailScheduled && (status === "Drafted" || status === "Sent")
+        : emailScheduled &&
+          (status === "Client Logged" || status === "Drafted" || status === "Sent")
         ? "Scheduled"
         : status;
 
@@ -400,11 +401,15 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
                       if (!scheduledEmailTime) {
                         setScheduledEmailTime("09:00");
                       }
-                      if (status === "Drafted" || status === "Sent") {
+                      if (
+                        status === "Client Logged" ||
+                        status === "Drafted" ||
+                        status === "Sent"
+                      ) {
                         setStatus("Scheduled");
                       }
                     } else if (status === "Scheduled") {
-                      setStatus("Drafted");
+                      setStatus("Client Logged");
                     }
                   }}
                   className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
@@ -430,7 +435,10 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
                     value={scheduledEmailDate}
                     onChange={(e) => {
                       setScheduledEmailDate(e.target.value);
-                      if (e.target.value && (status === "Drafted" || status === "Sent")) {
+                      if (
+                        e.target.value &&
+                        (status === "Client Logged" || status === "Drafted" || status === "Sent")
+                      ) {
                         setStatus("Scheduled");
                       }
                     }}
@@ -441,7 +449,11 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
                     value={scheduledEmailTime}
                     onChange={(nextTime) => {
                       setScheduledEmailTime(nextTime);
-                      if (status === "Drafted" || status === "Sent") {
+                      if (
+                        status === "Client Logged" ||
+                        status === "Drafted" ||
+                        status === "Sent"
+                      ) {
                         setStatus("Scheduled");
                       }
                     }}

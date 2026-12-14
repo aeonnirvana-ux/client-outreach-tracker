@@ -12,6 +12,7 @@ DemoAppOption = Literal[
 ]
 
 ClientStatus = Literal[
+    "Client Logged",
     "Drafted",
     "Scheduled",
     "Sent",
@@ -39,7 +40,7 @@ class ClientCreate(BaseModel):
     company_name: str = Field(..., min_length=1, max_length=200)
     demo_app_sent: DemoAppOption = "Northstar-HR"
     date_sent: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
-    status: ClientStatus = "Sent"
+    status: ClientStatus = "Client Logged"
     notes: str = Field(default="", max_length=5000)
     plan_scope: str = Field(default="", max_length=2000)
     deal_value_usd: Optional[float] = Field(default=None, ge=0)

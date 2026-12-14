@@ -102,8 +102,10 @@ export function getDemoAppBadgeClasses(app: DemoAppOption): string {
 
 export function getStatusSelectClasses(status: ClientStatus): string {
   switch (status) {
-    case "Drafted":
+    case "Client Logged":
       return "bg-slate-100 text-slate-700 border-slate-200";
+    case "Drafted":
+      return "bg-slate-100 text-slate-600 border-slate-200";
     case "Scheduled":
       return "bg-violet-50 text-violet-800 border-violet-200/80";
     case "Sent":

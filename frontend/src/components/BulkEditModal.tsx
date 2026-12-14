@@ -109,15 +109,23 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
         if (field === "scheduled_email_date") {
           const dateVal = String(value);
           if (dateVal) {
-            if (next.status === "Drafted" || next.status === "Sent") {
+            if (
+              next.status === "Client Logged" ||
+              next.status === "Drafted" ||
+              next.status === "Sent"
+            ) {
               next.status = "Scheduled";
             }
           } else if (next.status === "Scheduled") {
-            next.status = "Drafted";
+            next.status = "Client Logged";
           }
         }
         if (field === "scheduled_email_time" && next.scheduled_email_date) {
-          if (next.status === "Drafted" || next.status === "Sent") {
+          if (
+            next.status === "Client Logged" ||
+            next.status === "Drafted" ||
+            next.status === "Sent"
+          ) {
             next.status = "Scheduled";
           }
         }

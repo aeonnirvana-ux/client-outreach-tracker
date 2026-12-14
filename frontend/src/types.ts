@@ -9,6 +9,7 @@ export const DEMO_APP_OPTIONS = [
 export type DemoAppOption = (typeof DEMO_APP_OPTIONS)[number];
 
 export const CLIENT_STATUS_OPTIONS = [
+  "Client Logged",
   "Drafted",
   "Scheduled",
   "Sent",

@@ -17,6 +17,7 @@ MUTED_GRAY = "5F6368"
 WHITE = "FFFFFF"
 
 STATUS_STYLES: dict[str, tuple[str, str]] = {
+    "Client Logged": ("F1F5F9", "334155"),
     "Drafted": ("F1F5F9", "475569"),
     "Scheduled": ("EDE9FE", "6D28D9"),
     "Sent": ("DBEAFE", "1D4ED8"),

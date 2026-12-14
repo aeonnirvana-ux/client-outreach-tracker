@@ -300,11 +300,15 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
                       if (!scheduledEmailTime) {
                         setScheduledEmailTime("09:00");
                       }
-                      if (status === "Drafted" || status === "Sent") {
+                      if (
+                        status === "Client Logged" ||
+                        status === "Drafted" ||
+                        status === "Sent"
+                      ) {
                         setStatus("Scheduled");
                       }
                     } else if (status === "Scheduled") {
-                      setStatus("Drafted");
+                      setStatus("Client Logged");
                     }
                   }}
                   className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
@@ -323,7 +327,10 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
                     value={scheduledEmailDate}
                     onChange={(e) => {
                       setScheduledEmailDate(e.target.value);
-                      if (e.target.value && (status === "Drafted" || status === "Sent")) {
+                      if (
+                        e.target.value &&
+                        (status === "Client Logged" || status === "Drafted" || status === "Sent")
+                      ) {
                         setStatus("Scheduled");
                       }
                     }}
@@ -335,7 +342,11 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
                     value={scheduledEmailTime}
                     onChange={(nextTime) => {
                       setScheduledEmailTime(nextTime);
-                      if (status === "Drafted" || status === "Sent") {
+                      if (
+                        status === "Client Logged" ||
+                        status === "Drafted" ||
+                        status === "Sent"
+                      ) {
                         setStatus("Scheduled");
                       }
                     }}
