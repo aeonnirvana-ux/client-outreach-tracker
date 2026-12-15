@@ -33,6 +33,8 @@ export const PAYMENT_STATUS_OPTIONS = [
 export type PaymentStatus = (typeof PAYMENT_STATUS_OPTIONS)[number];
 
 export type OutreachChannel = "email" | "linkedin";
+export type FollowupStage = "" | "primary" | "secondary";
+export type FollowupStatus = "" | "Drafted" | "Scheduled" | "Sent";
 
 export interface ClientRecord {
   id: number;
@@ -61,6 +63,10 @@ export interface ClientRecord {
   linkedin_url: string;
   is_archived: boolean;
   archived_at: string | null;
+  followup_stage: FollowupStage;
+  followup_status: FollowupStatus;
+  followup_scheduled_date: string | null;
+  followup_scheduled_time: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -86,6 +92,10 @@ export interface ClientCreatePayload {
   channel?: OutreachChannel;
   linkedin_url?: string;
   is_archived?: boolean;
+  followup_stage?: FollowupStage;
+  followup_status?: FollowupStatus;
+  followup_scheduled_date?: string | null;
+  followup_scheduled_time?: string | null;
 }
 
 export interface BatchRecord {

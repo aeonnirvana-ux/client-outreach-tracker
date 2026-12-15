@@ -138,6 +138,45 @@ export function getPaymentStatusClasses(status: PaymentStatus): string {
   }
 }
 
+export function getFollowupBadgeMeta(client: ClientRecord): {
+  label: string;
+  sublabel: string;
+  classes: string;
+} | null {
+  if (!client.followup_stage || !client.followup_status) return null;
+  const stageLabel =
+    client.followup_stage === "secondary" ? "2nd Follow-Up" : "1st Follow-Up";
+  const datePart = client.followup_scheduled_date
+    ? formatShortDate(client.followup_scheduled_date)
+    : "";
+  const timePart = client.followup_scheduled_time
+    ? formatTime12h(client.followup_scheduled_time)
+    : "";
+  const when = [datePart, timePart].filter(Boolean).join(" · ");
+
+  if (client.followup_status === "Sent") {
+    return {
+      label: `${stageLabel} Sent`,
+      sublabel: when,
+      classes:
+        "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20",
+    };
+  }
+  if (client.followup_status === "Scheduled") {
+    return {
+      label: `${stageLabel} Scheduled`,
+      sublabel: when,
+      classes:
+        "bg-violet-50 text-violet-700 ring-1 ring-inset ring-violet-600/20",
+    };
+  }
+  return {
+    label: `${stageLabel} Drafted`,
+    sublabel: "",
+    classes: "bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-600/20",
+  };
+}
+
 export function computeKpis(clients: ClientRecord[]) {
   let awaitingReply = 0;
   let overdueFollowups = 0;

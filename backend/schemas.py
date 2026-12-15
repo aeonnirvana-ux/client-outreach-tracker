@@ -32,6 +32,8 @@ PaymentStatus = Literal[
 ]
 
 OutreachChannel = Literal["email", "linkedin"]
+FollowupStage = Literal["", "primary", "secondary"]
+FollowupStatus = Literal["", "Drafted", "Scheduled", "Sent"]
 
 
 class ClientCreate(BaseModel):
@@ -84,8 +86,18 @@ class ClientUpdate(BaseModel):
     channel: Optional[OutreachChannel] = None
     linkedin_url: Optional[str] = Field(default=None, max_length=500)
     is_archived: Optional[bool] = None
+    followup_stage: Optional[FollowupStage] = None
+    followup_status: Optional[FollowupStatus] = None
+    followup_scheduled_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    followup_scheduled_time: Optional[str] = Field(default=None, pattern=r"^\d{2}:\d{2}$")
 
-    @field_validator("scheduled_email_date", "scheduled_email_time", mode="before")
+    @field_validator(
+        "scheduled_email_date",
+        "scheduled_email_time",
+        "followup_scheduled_date",
+        "followup_scheduled_time",
+        mode="before",
+    )
     @classmethod
     def _empty_to_none(cls, v: object) -> object:
         if v == "":
@@ -124,6 +136,10 @@ class ClientOut(BaseModel):
     linkedin_url: str = ""
     is_archived: bool = False
     archived_at: Optional[str] = None
+    followup_stage: str = ""
+    followup_status: str = ""
+    followup_scheduled_date: Optional[str] = None
+    followup_scheduled_time: Optional[str] = None
     created_at: str
     updated_at: str
 

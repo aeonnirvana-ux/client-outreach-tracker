@@ -93,6 +93,10 @@ def init_db() -> None:
                 linkedin_url TEXT NOT NULL DEFAULT '',
                 is_archived INTEGER NOT NULL DEFAULT 0,
                 archived_at TEXT,
+                followup_stage TEXT NOT NULL DEFAULT '',
+                followup_status TEXT NOT NULL DEFAULT '',
+                followup_scheduled_date TEXT,
+                followup_scheduled_time TEXT,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
@@ -238,6 +242,14 @@ def init_db() -> None:
             conn.execute("ALTER TABLE clients ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0")
         if "archived_at" not in existing_cols:
             conn.execute("ALTER TABLE clients ADD COLUMN archived_at TEXT")
+        if "followup_stage" not in existing_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN followup_stage TEXT NOT NULL DEFAULT ''")
+        if "followup_status" not in existing_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN followup_status TEXT NOT NULL DEFAULT ''")
+        if "followup_scheduled_date" not in existing_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN followup_scheduled_date TEXT")
+        if "followup_scheduled_time" not in existing_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN followup_scheduled_time TEXT")
 
         # Move all unassigned existing clients into Batch 1
         conn.execute(

@@ -12,20 +12,26 @@ import {
   MailPlus,
   MoreVertical,
   Pencil,
+  Repeat,
   Search,
   Send,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
-import { BatchRecord, ClientRecord, ClientStatus } from "../types";
+import { BatchRecord, ClientRecord, ClientStatus, FollowupStage } from "../types";
 import { deleteClient, updateClient } from "../api";
 import {
   formatShortDate,
   formatTime12h,
   getDemoAppBadgeClasses,
+  getFollowupBadgeMeta,
   getStatusSelectClasses,
+  getTomorrowIso,
+  isScheduledTimeDue,
 } from "../utils";
 import { EditClientDrawer } from "./EditClientDrawer";
+import { TimePicker12h } from "./TimePicker12h";
 
 interface CreateEmailPageProps {
   clients: ClientRecord[];
@@ -35,7 +41,13 @@ interface CreateEmailPageProps {
   onNotify: (message: string, type?: "success" | "error") => void;
 }
 
-type EmailSubTab = "not_created" | "created_scheduled" | "already_sent";
+type EmailSubTab =
+  | "not_created"
+  | "created_scheduled"
+  | "already_sent"
+  | "follow_ups";
+
+type FollowUpInnerTab = "primary" | "secondary";
 
 const GMAIL_ACCOUNT = "aeonnirvana@gmail.com";
 const SUBJECT_STORAGE_KEY = "outreach_email_default_subject";
@@ -62,30 +74,22 @@ function applyTemplate(text: string, client: ClientRecord): string {
     .replace(/\{demo_app\}/gi, client.demo_app_sent);
 }
 
-function buildGmailComposeUrl(
-  client: ClientRecord,
-  subjectTemplate: string,
-  bodyTemplate: string
-): string {
+function buildGmailComposeUrl(opts: {
+  to: string;
+  cc?: string;
+  bcc?: string;
+  subject?: string;
+  body?: string;
+}): string {
   const params = new URLSearchParams();
   params.set("authuser", GMAIL_ACCOUNT);
   params.set("view", "cm");
   params.set("fs", "1");
-  params.set("to", client.client_email.trim());
-  if (client.cc_email && client.cc_email.trim()) {
-    params.set("cc", client.cc_email.trim());
-  }
-  if (client.bcc_email && client.bcc_email.trim()) {
-    params.set("bcc", client.bcc_email.trim());
-  }
-  const subject = applyTemplate(subjectTemplate.trim(), client);
-  if (subject) {
-    params.set("su", subject);
-  }
-  const body = applyTemplate(bodyTemplate.trim(), client);
-  if (body) {
-    params.set("body", body);
-  }
+  params.set("to", opts.to.trim());
+  if (opts.cc && opts.cc.trim()) params.set("cc", opts.cc.trim());
+  if (opts.bcc && opts.bcc.trim()) params.set("bcc", opts.bcc.trim());
+  if (opts.subject && opts.subject.trim()) params.set("su", opts.subject.trim());
+  if (opts.body && opts.body.trim()) params.set("body", opts.body.trim());
   return `https://mail.google.com/mail/?${params.toString()}`;
 }
 
@@ -97,11 +101,29 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
   onNotify,
 }) => {
   const [subTab, setSubTab] = useState<EmailSubTab>("not_created");
+  const [followUpTab, setFollowUpTab] = useState<FollowUpInnerTab>("primary");
   const [search, setSearch] = useState("");
   const [batchFilter, setBatchFilter] = useState<string>("all");
   const [editingClient, setEditingClient] = useState<ClientRecord | null>(null);
   const [openRowMenuId, setOpenRowMenuId] = useState<number | null>(null);
   const [showTemplate, setShowTemplate] = useState(false);
+
+  // Follow-up compose modal state
+  const [composeTarget, setComposeTarget] = useState<{
+    client: ClientRecord;
+    stage: Exclude<FollowupStage, "">;
+  } | null>(null);
+  const [composeTo, setComposeTo] = useState("");
+  const [composeCc, setComposeCc] = useState("");
+  const [composeBcc, setComposeBcc] = useState("");
+  const [composeSubject, setComposeSubject] = useState("");
+  const [composeBody, setComposeBody] = useState("");
+  const [isCreatingDraft, setIsCreatingDraft] = useState(false);
+
+  // Inline follow-up schedule state
+  const [schedulingFuId, setSchedulingFuId] = useState<number | null>(null);
+  const [fuDateDraft, setFuDateDraft] = useState("");
+  const [fuTimeDraft, setFuTimeDraft] = useState("09:00");
 
   const [subjectTemplate, setSubjectTemplate] = useState<string>(() => {
     try {
@@ -136,7 +158,6 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
     }
   };
 
-  // Only active (non-archived) email-channel, non-declined clients belong in Create Email
   const emailOnlyClients = useMemo(
     () =>
       clients.filter(
@@ -147,50 +168,6 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
       ),
     [clients]
   );
-
-  const handleArchive = async (client: ClientRecord) => {
-    try {
-      const updated = await updateClient(client.id, { is_archived: true });
-      onClientUpdated(updated);
-      setOpenRowMenuId(null);
-      onNotify(`Archived ${client.company_name}`, "success");
-    } catch (err) {
-      onNotify(
-        err instanceof Error ? err.message : "Failed to archive client.",
-        "error"
-      );
-    }
-  };
-
-  const handleMoveToLinkedIn = async (client: ClientRecord) => {
-    try {
-      const updated = await updateClient(client.id, { channel: "linkedin" });
-      onClientUpdated(updated);
-      setOpenRowMenuId(null);
-      onNotify(`Moved ${client.company_name} to LinkedIn Outreach`, "success");
-    } catch (err) {
-      onNotify(
-        err instanceof Error ? err.message : "Failed to move client.",
-        "error"
-      );
-    }
-  };
-
-  const handleDelete = async (client: ClientRecord) => {
-    if (!window.confirm(`Delete ${client.company_name} (${client.client_name})?`))
-      return;
-    try {
-      await deleteClient(client.id);
-      onClientDeleted(client.id);
-      setOpenRowMenuId(null);
-      onNotify(`Deleted ${client.company_name}`, "success");
-    } catch (err) {
-      onNotify(
-        err instanceof Error ? err.message : "Failed to delete client.",
-        "error"
-      );
-    }
-  };
 
   const tabBuckets = useMemo(() => {
     const notCreated: ClientRecord[] = [];
@@ -212,17 +189,22 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
       }
     }
 
-    return { notCreated, createdScheduled, alreadySent, missingEmail };
+    // Secondary follow-up is EXCLUSIVELY for emails that were already followed up in Primary Follow Up
+    const secondaryEligible = alreadySent.filter(
+      (c) =>
+        c.followup_stage === "primary" || c.followup_stage === "secondary"
+    );
+
+    return {
+      notCreated,
+      createdScheduled,
+      alreadySent,
+      secondaryEligible,
+      missingEmail,
+    };
   }, [emailOnlyClients]);
 
-  const visibleClients = useMemo(() => {
-    const source =
-      subTab === "not_created"
-        ? tabBuckets.notCreated
-        : subTab === "created_scheduled"
-        ? tabBuckets.createdScheduled
-        : tabBuckets.alreadySent;
-
+  const filterList = (source: ClientRecord[]) => {
     const q = search.trim().toLowerCase();
     return source.filter((client) => {
       if (batchFilter !== "all" && String(client.batch_id) !== batchFilter) {
@@ -237,7 +219,24 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
         (client.bcc_email || "").toLowerCase().includes(q)
       );
     });
-  }, [tabBuckets, subTab, search, batchFilter]);
+  };
+
+  const visibleClients = useMemo(() => {
+    if (subTab === "follow_ups") {
+      return filterList(
+        followUpTab === "primary"
+          ? tabBuckets.alreadySent
+          : tabBuckets.secondaryEligible
+      );
+    }
+    const source =
+      subTab === "not_created"
+        ? tabBuckets.notCreated
+        : subTab === "created_scheduled"
+        ? tabBuckets.createdScheduled
+        : tabBuckets.alreadySent;
+    return filterList(source);
+  }, [tabBuckets, subTab, followUpTab, search, batchFilter]);
 
   const visibleMissingEmails = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -259,6 +258,144 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
       ? "All Batches"
       : batches.find((b) => String(b.id) === batchFilter)?.name || "Selected Batch";
 
+  const openFollowUpComposer = (
+    client: ClientRecord,
+    stage: Exclude<FollowupStage, "">
+  ) => {
+    setComposeTarget({ client, stage });
+    setComposeTo(client.client_email || "");
+    setComposeCc(client.cc_email || "");
+    setComposeBcc(client.bcc_email || "");
+    if (stage === "primary") {
+      setComposeSubject(
+        `Quick follow-up — ${client.demo_app_sent} for ${client.company_name}`
+      );
+      setComposeBody(
+        `Hi ${client.client_name},\n\nJust following up on my previous note regarding ${client.demo_app_sent} for ${client.company_name}. Would love to hear your thoughts or share a quick walkthrough.\n\nBest regards,`
+      );
+    } else {
+      setComposeSubject(
+        `Checking back in — ${client.demo_app_sent} for ${client.company_name}`
+      );
+      setComposeBody(
+        `Hi ${client.client_name},\n\nCircling back one more time in case my earlier emails got buried. Let me know if ${client.demo_app_sent} could be helpful for ${client.company_name} this quarter.\n\nBest regards,`
+      );
+    }
+  };
+
+  const handleCreateFollowUpDraft = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!composeTarget) return;
+    const { client, stage } = composeTarget;
+    setIsCreatingDraft(true);
+    try {
+      const updated = await updateClient(client.id, {
+        followup_stage: stage,
+        followup_status: "Drafted",
+        followup_scheduled_date: null,
+        followup_scheduled_time: null,
+      });
+      onClientUpdated(updated);
+
+      const url = buildGmailComposeUrl({
+        to: composeTo,
+        cc: composeCc,
+        bcc: composeBcc,
+        subject: composeSubject,
+        body: composeBody,
+      });
+      window.open(url, "_blank", "noopener,noreferrer");
+
+      onNotify(
+        `${stage === "primary" ? "Primary" : "Secondary"} follow-up drafted for ${
+          client.company_name
+        } — opened in Gmail Drafts`,
+        "success"
+      );
+      setComposeTarget(null);
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Failed to save follow-up draft.",
+        "error"
+      );
+    } finally {
+      setIsCreatingDraft(false);
+    }
+  };
+
+  const handleSaveFollowUpSchedule = async (
+    client: ClientRecord,
+    dateVal: string | null,
+    timeVal: string | null
+  ) => {
+    try {
+      const stage: Exclude<FollowupStage, ""> =
+        client.followup_stage === "secondary" ? "secondary" : "primary";
+      const isDue = dateVal ? isScheduledTimeDue(dateVal, timeVal || "09:00") : false;
+      const updated = await updateClient(client.id, {
+        followup_stage: stage,
+        followup_status: dateVal ? (isDue ? "Sent" : "Scheduled") : "Drafted",
+        followup_scheduled_date: dateVal,
+        followup_scheduled_time: dateVal ? timeVal || "09:00" : null,
+        ...(isDue && client.status === "Sent"
+          ? { status: "Followed Up", date_sent: dateVal! }
+          : {}),
+      });
+      onClientUpdated(updated);
+      setSchedulingFuId(null);
+      onNotify(
+        dateVal
+          ? isDue
+            ? `${client.company_name} follow-up marked Sent`
+            : `${client.company_name} follow-up scheduled for ${formatShortDate(
+                dateVal
+              )} · ${formatTime12h(timeVal || "09:00")}`
+          : `Cleared follow-up schedule for ${client.company_name}`,
+        "success"
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Failed to schedule follow-up.",
+        "error"
+      );
+    }
+  };
+
+  const handleArchive = async (client: ClientRecord) => {
+    try {
+      const updated = await updateClient(client.id, { is_archived: true });
+      onClientUpdated(updated);
+      setOpenRowMenuId(null);
+      onNotify(`Archived ${client.company_name}`, "success");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to archive.", "error");
+    }
+  };
+
+  const handleMoveToLinkedIn = async (client: ClientRecord) => {
+    try {
+      const updated = await updateClient(client.id, { channel: "linkedin" });
+      onClientUpdated(updated);
+      setOpenRowMenuId(null);
+      onNotify(`Moved ${client.company_name} to LinkedIn Outreach`, "success");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to move.", "error");
+    }
+  };
+
+  const handleDelete = async (client: ClientRecord) => {
+    if (!window.confirm(`Delete ${client.company_name} (${client.client_name})?`))
+      return;
+    try {
+      await deleteClient(client.id);
+      onClientDeleted(client.id);
+      setOpenRowMenuId(null);
+      onNotify(`Deleted ${client.company_name}`, "success");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to delete.", "error");
+    }
+  };
+
   const draftsUrl = `https://mail.google.com/mail/?authuser=${encodeURIComponent(
     GMAIL_ACCOUNT
   )}#drafts`;
@@ -275,7 +412,7 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
     {
       id: "not_created",
       title: "Non-Created Emails",
-      subtitle: "Clients logged & ready for their first email",
+      subtitle: "Clients logged & ready for first email",
       count: tabBuckets.notCreated.length,
       icon: <MailPlus className="h-5 w-5" />,
       activeClass: "border-slate-900 bg-slate-900 text-white shadow-md",
@@ -283,8 +420,8 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
     },
     {
       id: "created_scheduled",
-      title: "Created & Scheduled Emails",
-      subtitle: "Drafted or queued with scheduled date & time",
+      title: "Created & Scheduled",
+      subtitle: "Drafted or queued with date & time",
       count: tabBuckets.createdScheduled.length,
       icon: <FileEdit className="h-5 w-5" />,
       activeClass: "border-violet-700 bg-violet-700 text-white shadow-md",
@@ -293,20 +430,22 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
     {
       id: "already_sent",
       title: "Already Sent Emails",
-      subtitle: "Sent outreach — compose quick follow-up emails",
+      subtitle: "Sent outreach history",
       count: tabBuckets.alreadySent.length,
       icon: <Send className="h-5 w-5" />,
       activeClass: "border-emerald-700 bg-emerald-700 text-white shadow-md",
       badgeClass: "bg-emerald-50 text-emerald-700",
     },
+    {
+      id: "follow_ups",
+      title: "Create Follow Ups",
+      subtitle: "Primary & Secondary follow-up studio",
+      count: tabBuckets.alreadySent.length,
+      icon: <Repeat className="h-5 w-5" />,
+      activeClass: "border-amber-600 bg-amber-600 text-white shadow-md",
+      badgeClass: "bg-amber-50 text-amber-700",
+    },
   ];
-
-  const actionLabel =
-    subTab === "already_sent"
-      ? "Follow-Up Email"
-      : subTab === "created_scheduled"
-      ? "Open Compose"
-      : "Create Email";
 
   return (
     <div className="space-y-6">
@@ -323,7 +462,7 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
             </span>
           </div>
           <p className="mt-1 text-sm text-slate-500">
-            Choose a category card below to compose new outreach, review drafted/scheduled mails, or send follow-ups.
+            Compose new outreach, manage scheduled mails, or launch Primary & Secondary Follow-Up drafts straight into Gmail.
           </p>
         </div>
 
@@ -338,8 +477,8 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
         </a>
       </div>
 
-      {/* 3 Major Card Sub-Tabs */}
-      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
+      {/* 4 Major KPI Card Sub-Tabs */}
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
         {cards.map((card) => {
           const isActive = subTab === card.id;
           return (
@@ -375,7 +514,7 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
                 <div className="text-sm font-semibold">{card.title}</div>
                 <p
                   className={`mt-0.5 text-xs ${
-                    isActive ? "text-white/80" : "text-slate-500"
+                    isActive ? "text-white/85" : "text-slate-500"
                   }`}
                 >
                   {card.subtitle}
@@ -386,75 +525,135 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
         })}
       </div>
 
-      {/* Optional Default Subject & Body Template */}
-      <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-card">
-        <button
-          type="button"
-          onClick={() => setShowTemplate((prev) => !prev)}
-          className="flex w-full items-center justify-between px-5 py-3.5 text-left transition hover:bg-slate-50/80"
-        >
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
-              <Sparkles className="h-3.5 w-3.5" />
+      {/* Optional Default Subject & Body Template (for regular email tabs) */}
+      {subTab !== "follow_ups" && (
+        <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-card">
+          <button
+            type="button"
+            onClick={() => setShowTemplate((prev) => !prev)}
+            className="flex w-full items-center justify-between px-5 py-3.5 text-left transition hover:bg-slate-50/80"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+                <Sparkles className="h-3.5 w-3.5" />
+              </div>
+              <div>
+                <span className="text-xs font-semibold text-slate-800">
+                  Optional Subject & Message Template
+                </span>
+                <span className="ml-2 text-xs text-slate-400">
+                  {subjectTemplate || bodyTemplate
+                    ? "Active — auto-fills on click"
+                    : "Leave blank to compose from scratch"}
+                </span>
+              </div>
             </div>
-            <div>
-              <span className="text-xs font-semibold text-slate-800">
-                Optional Subject & Message Template
-              </span>
-              <span className="ml-2 text-xs text-slate-400">
-                {subjectTemplate || bodyTemplate
-                  ? "Active — auto-fills on click"
-                  : "Leave blank to compose from scratch"}
-              </span>
-            </div>
-          </div>
-          {showTemplate ? (
-            <ChevronUp className="h-4 w-4 text-slate-400" />
-          ) : (
-            <ChevronDown className="h-4 w-4 text-slate-400" />
-          )}
-        </button>
+            {showTemplate ? (
+              <ChevronUp className="h-4 w-4 text-slate-400" />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-slate-400" />
+            )}
+          </button>
 
-        {showTemplate && (
-          <div className="space-y-4 border-t border-slate-100 bg-slate-50/40 px-5 py-4">
-            <p className="text-[11px] text-slate-500">
-              Placeholders supported:{" "}
-              <code className="rounded bg-white px-1.5 py-0.5 text-slate-700 ring-1 ring-slate-200">
-                {"{client_name}"}
-              </code>{" "}
-              <code className="rounded bg-white px-1.5 py-0.5 text-slate-700 ring-1 ring-slate-200">
-                {"{company_name}"}
-              </code>{" "}
-              <code className="rounded bg-white px-1.5 py-0.5 text-slate-700 ring-1 ring-slate-200">
-                {"{demo_app}"}
-              </code>
-            </p>
-            <div>
-              <label className="label-apple">Default Subject</label>
-              <input
-                type="text"
-                value={subjectTemplate}
-                onChange={(e) => handleSubjectChange(e.target.value)}
-                placeholder="e.g. Quick demo of {demo_app} for {company_name}"
-                className="input-apple"
-              />
+          {showTemplate && (
+            <div className="space-y-4 border-t border-slate-100 bg-slate-50/40 px-5 py-4">
+              <p className="text-[11px] text-slate-500">
+                Placeholders:{" "}
+                <code className="rounded bg-white px-1.5 py-0.5 text-slate-700 ring-1 ring-slate-200">
+                  {"{client_name}"}
+                </code>{" "}
+                <code className="rounded bg-white px-1.5 py-0.5 text-slate-700 ring-1 ring-slate-200">
+                  {"{company_name}"}
+                </code>{" "}
+                <code className="rounded bg-white px-1.5 py-0.5 text-slate-700 ring-1 ring-slate-200">
+                  {"{demo_app}"}
+                </code>
+              </p>
+              <div>
+                <label className="label-apple">Default Subject</label>
+                <input
+                  type="text"
+                  value={subjectTemplate}
+                  onChange={(e) => handleSubjectChange(e.target.value)}
+                  placeholder="e.g. Quick demo of {demo_app} for {company_name}"
+                  className="input-apple"
+                />
+              </div>
+              <div>
+                <label className="label-apple">Default Message Body</label>
+                <textarea
+                  rows={3}
+                  value={bodyTemplate}
+                  onChange={(e) => handleBodyChange(e.target.value)}
+                  placeholder="Hi {client_name}, ..."
+                  className="input-apple resize-y"
+                />
+              </div>
             </div>
+          )}
+        </div>
+      )}
+
+      {/* Main Content Window */}
+      <div className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-card">
+        {/* Follow-Up Inner Window Header (Primary vs Create Secondary Follow Up) */}
+        {subTab === "follow_ups" && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-200/70 bg-amber-50/50 px-5 py-4">
             <div>
-              <label className="label-apple">Default Message Body</label>
-              <textarea
-                rows={3}
-                value={bodyTemplate}
-                onChange={(e) => handleBodyChange(e.target.value)}
-                placeholder="Hi {client_name}, ..."
-                className="input-apple resize-y"
-              />
+              <h2 className="text-sm font-semibold text-amber-950">
+                Follow-Up Studio
+              </h2>
+              <p className="text-xs text-amber-800/80">
+                Create follow-up drafts in Gmail, then schedule their date & time manually — they automatically flip to Sent when the time hits.
+              </p>
+            </div>
+
+            <div className="inline-flex rounded-2xl bg-white p-1 shadow-sm ring-1 ring-amber-200">
+              <button
+                type="button"
+                onClick={() => setFollowUpTab("primary")}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                  followUpTab === "primary"
+                    ? "bg-amber-600 text-white shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Primary Follow Up
+                <span
+                  className={`rounded-full px-1.5 text-[10px] ${
+                    followUpTab === "primary"
+                      ? "bg-white/25 text-white"
+                      : "bg-slate-100 text-slate-600"
+                  }`}
+                >
+                  {tabBuckets.alreadySent.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setFollowUpTab("secondary")}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                  followUpTab === "secondary"
+                    ? "bg-slate-900 text-white shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Create Secondary Follow Up
+                <span
+                  className={`rounded-full px-1.5 text-[10px] ${
+                    followUpTab === "secondary"
+                      ? "bg-white/25 text-white"
+                      : "bg-slate-100 text-slate-600"
+                  }`}
+                >
+                  {tabBuckets.secondaryEligible.length}
+                </span>
+              </button>
             </div>
           </div>
         )}
-      </div>
 
-      {/* Active Sub-Tab Client List */}
-      <div className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-card">
+        {/* Search & Batch Filter Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
           <div className="relative min-w-[230px] flex-1 max-w-md">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -488,23 +687,31 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
           </div>
         </div>
 
+        {/* Rows */}
         {visibleClients.length === 0 ? (
           <div className="py-16 text-center">
             <p className="text-sm font-medium text-slate-700">
-              No emails in this section
+              {subTab === "follow_ups" && followUpTab === "secondary"
+                ? "No clients eligible for Secondary Follow Up yet"
+                : "No emails in this section"}
             </p>
             <p className="mt-1 text-xs text-slate-400">
-              Switch to another card above or adjust your search/batch filter.
+              {subTab === "follow_ups" && followUpTab === "secondary"
+                ? "Create a Primary Follow Up draft first — those clients will appear here automatically."
+                : "Switch to another card above or adjust your search/batch filter."}
             </p>
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
             {visibleClients.map((client) => {
-              const composeUrl = buildGmailComposeUrl(
-                client,
-                subjectTemplate,
-                bodyTemplate
-              );
+              const fuBadge = getFollowupBadgeMeta(client);
+              const regularComposeUrl = buildGmailComposeUrl({
+                to: client.client_email,
+                cc: client.cc_email,
+                bcc: client.bcc_email,
+                subject: applyTemplate(subjectTemplate.trim(), client),
+                body: applyTemplate(bodyTemplate.trim(), client),
+              });
 
               return (
                 <div
@@ -538,6 +745,15 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
                       >
                         {client.status}
                       </span>
+                      {fuBadge && (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${fuBadge.classes}`}
+                        >
+                          <Repeat className="h-3 w-3" />
+                          {fuBadge.label}
+                          {fuBadge.sublabel ? ` · ${fuBadge.sublabel}` : ""}
+                        </span>
+                      )}
                       {client.status === "Scheduled" &&
                         client.scheduled_email_date && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-700">
@@ -568,24 +784,117 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
                         </span>
                       )}
                     </div>
+
+                    {/* Inline Manual Follow-Up Scheduler inside Follow Ups tab */}
+                    {subTab === "follow_ups" &&
+                      client.followup_stage &&
+                      schedulingFuId === client.id && (
+                        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-violet-200 bg-violet-50/50 p-2.5">
+                          <span className="text-[11px] font-semibold text-violet-800">
+                            Schedule Follow-Up:
+                          </span>
+                          <input
+                            type="date"
+                            value={fuDateDraft}
+                            onChange={(e) => setFuDateDraft(e.target.value)}
+                            className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900"
+                          />
+                          <TimePicker12h
+                            compact
+                            value={fuTimeDraft}
+                            onChange={setFuTimeDraft}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (fuDateDraft) {
+                                handleSaveFollowUpSchedule(
+                                  client,
+                                  fuDateDraft,
+                                  fuTimeDraft
+                                );
+                              }
+                            }}
+                            className="rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-violet-700"
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSchedulingFuId(null)}
+                            className="rounded-lg p-1 text-slate-400 hover:bg-white"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-2">
-                    <a
-                      href={composeUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      onClick={() =>
-                        onNotify(
-                          `Opened Gmail draft for ${client.company_name}`,
-                          "success"
-                        )
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-600 active:scale-[0.99]"
-                    >
-                      <Mail className="h-3.5 w-3.5" />
-                      {actionLabel}
-                    </a>
+                  {/* Right Actions */}
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    {subTab === "follow_ups" ? (
+                      <>
+                        {client.followup_stage && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSchedulingFuId(client.id);
+                              setFuDateDraft(
+                                client.followup_scheduled_date || getTomorrowIso()
+                              );
+                              setFuTimeDraft(
+                                client.followup_scheduled_time || "09:00"
+                              );
+                            }}
+                            className="inline-flex items-center gap-1 rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-semibold text-violet-700 transition hover:bg-violet-100"
+                          >
+                            <CalendarClock className="h-3.5 w-3.5" />
+                            {client.followup_status === "Scheduled"
+                              ? "Reschedule"
+                              : "Schedule Time"}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openFollowUpComposer(
+                              client,
+                              followUpTab === "secondary" ? "secondary" : "primary"
+                            )
+                          }
+                          className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition active:scale-[0.99] ${
+                            followUpTab === "secondary"
+                              ? "bg-slate-900 hover:bg-blue-600"
+                              : "bg-amber-600 hover:bg-amber-700"
+                          }`}
+                        >
+                          <Repeat className="h-3.5 w-3.5" />
+                          {followUpTab === "secondary"
+                            ? "Create Secondary Follow Up"
+                            : "Create Follow Up"}
+                        </button>
+                      </>
+                    ) : (
+                      <a
+                        href={regularComposeUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={() =>
+                          onNotify(
+                            `Opened Gmail draft for ${client.company_name}`,
+                            "success"
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-600 active:scale-[0.99]"
+                      >
+                        <Mail className="h-3.5 w-3.5" />
+                        {subTab === "already_sent"
+                          ? "Follow-Up Email"
+                          : subTab === "created_scheduled"
+                          ? "Open Compose"
+                          : "Create Email"}
+                      </a>
+                    )}
 
                     {/* Per-Client Three Vertical Dots (⋮) Menu */}
                     <div className="relative">
@@ -659,7 +968,7 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
       </div>
 
       {/* Missing Email Section — respects selected Batch filter */}
-      {visibleMissingEmails.length > 0 && (
+      {subTab !== "follow_ups" && visibleMissingEmails.length > 0 && (
         <div className="overflow-hidden rounded-2xl border border-amber-200/80 bg-amber-50/40">
           <div className="flex items-center justify-between border-b border-amber-200/60 px-5 py-3">
             <div className="flex items-center gap-2 text-xs font-semibold text-amber-800">
@@ -698,6 +1007,132 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
                 </button>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* Compose Follow-Up Insert Modal */}
+      {composeTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-sm"
+          onClick={() => setComposeTarget(null)}
+        >
+          <div
+            className="w-full max-w-xl overflow-hidden rounded-3xl bg-white shadow-2xl ring-1 ring-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 bg-amber-50/70 px-6 py-4">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-600 text-white">
+                  <Repeat className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    {composeTarget.stage === "secondary"
+                      ? "Create Secondary Follow-Up Draft"
+                      : "Create Primary Follow-Up Draft"}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {composeTarget.client.company_name} ·{" "}
+                    {composeTarget.client.client_name}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setComposeTarget(null)}
+                className="rounded-xl p-1.5 text-slate-400 hover:bg-white/80 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleCreateFollowUpDraft}
+              className="space-y-4 px-6 py-5"
+            >
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="label-apple">To</label>
+                  <input
+                    type="email"
+                    required
+                    value={composeTo}
+                    onChange={(e) => setComposeTo(e.target.value)}
+                    className="input-apple"
+                  />
+                </div>
+                <div>
+                  <label className="label-apple">CC</label>
+                  <input
+                    type="text"
+                    value={composeCc}
+                    onChange={(e) => setComposeCc(e.target.value)}
+                    placeholder="Optional"
+                    className="input-apple"
+                  />
+                </div>
+                <div>
+                  <label className="label-apple">BCC</label>
+                  <input
+                    type="text"
+                    value={composeBcc}
+                    onChange={(e) => setComposeBcc(e.target.value)}
+                    placeholder="Optional"
+                    className="input-apple"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="label-apple">Subject</label>
+                <input
+                  type="text"
+                  required
+                  value={composeSubject}
+                  onChange={(e) => setComposeSubject(e.target.value)}
+                  placeholder="Follow-up subject..."
+                  className="input-apple"
+                />
+              </div>
+
+              <div>
+                <label className="label-apple">Body</label>
+                <textarea
+                  rows={6}
+                  required
+                  value={composeBody}
+                  onChange={(e) => setComposeBody(e.target.value)}
+                  placeholder="Write your follow-up message..."
+                  className="input-apple resize-y"
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-1">
+                <span className="text-[11px] text-slate-400">
+                  Opens in {GMAIL_ACCOUNT} Drafts & updates all tabs
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setComposeTarget(null)}
+                    className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isCreatingDraft}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-amber-700 disabled:opacity-60"
+                  >
+                    <Mail className="h-3.5 w-3.5" />
+                    {isCreatingDraft
+                      ? "Creating..."
+                      : "Create Follow Up Draft"}
+                  </button>
+                </div>
+              </div>
+            </form>
           </div>
         </div>
       )}

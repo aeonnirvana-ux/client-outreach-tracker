@@ -9,6 +9,7 @@ import {
   MoreVertical,
   Pencil,
   Plus,
+  Repeat,
   Table2,
   Trash2,
   Users,
@@ -28,6 +29,7 @@ import {
   formatTime12h,
   getDaysWithoutReply,
   getDemoAppBadgeClasses,
+  getFollowupBadgeMeta,
   getStatusSelectClasses,
 } from "../utils";
 import { EditClientDrawer } from "./EditClientDrawer";
@@ -528,6 +530,7 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
 
               {batchClients.map((client) => {
                 const days = getDaysWithoutReply(client.date_sent, client.status);
+                const fuBadge = getFollowupBadgeMeta(client);
                 const isSelected = selectedIds.has(client.id);
                 const isMenuOpen = openRowMenuId === client.id;
                 const isMoveSubOpen = moveSubmenuRowId === client.id;
@@ -569,6 +572,15 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
                           >
                             {client.status}
                           </span>
+                          {fuBadge && (
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${fuBadge.classes}`}
+                            >
+                              <Repeat className="h-3 w-3" />
+                              {fuBadge.label}
+                              {fuBadge.sublabel ? ` · ${fuBadge.sublabel}` : ""}
+                            </span>
+                          )}
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500">
                           <span>{client.client_name}</span>

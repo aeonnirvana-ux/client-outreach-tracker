@@ -130,18 +130,16 @@ export const App: React.FC = () => {
     loadAll();
   }, [loadAll]);
 
-  // Live check every 30s: auto-promote "Scheduled" clients to "Sent" once their date & time hits
+  // Live check every 30s: auto-promote due Scheduled initial emails AND Scheduled follow-ups to Sent
   useEffect(() => {
     const checkDue = async () => {
-      const due = clients.filter(
+      const dueInitial = clients.filter(
         (c) =>
           c.status === "Scheduled" &&
           c.scheduled_email_date &&
           isScheduledTimeDue(c.scheduled_email_date, c.scheduled_email_time)
       );
-      if (due.length === 0) return;
-
-      for (const client of due) {
+      for (const client of dueInitial) {
         try {
           const updated = await updateClient(client.id, {
             status: "Sent",
@@ -151,6 +149,38 @@ export const App: React.FC = () => {
             prev.map((item) => (item.id === updated.id ? updated : item))
           );
           notify(`${updated.company_name} scheduled email time hit → Sent`, "success");
+        } catch {
+          // ignore transient error
+        }
+      }
+
+      const dueFollowups = clients.filter(
+        (c) =>
+          c.followup_status === "Scheduled" &&
+          c.followup_scheduled_date &&
+          isScheduledTimeDue(
+            c.followup_scheduled_date,
+            c.followup_scheduled_time
+          )
+      );
+      for (const client of dueFollowups) {
+        try {
+          const updated = await updateClient(client.id, {
+            followup_status: "Sent",
+            ...(client.status === "Sent"
+              ? {
+                  status: "Followed Up",
+                  date_sent: client.followup_scheduled_date!,
+                }
+              : {}),
+          });
+          setClients((prev) =>
+            prev.map((item) => (item.id === updated.id ? updated : item))
+          );
+          notify(
+            `${updated.company_name} scheduled follow-up time hit → Sent`,
+            "success"
+          );
         } catch {
           // ignore transient error
         }

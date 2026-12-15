@@ -431,6 +431,42 @@ def _auto_promote_due_scheduled_emails(
                 """,
                 (sched_date, now_utc, now_utc, r["id"]),
             )
+
+    # Also promote scheduled follow-ups (Primary or Secondary) to Sent once date & time hits
+    fu_rows = conn.execute(
+        """
+        SELECT id, status, followup_scheduled_date, followup_scheduled_time
+        FROM clients
+        WHERE followup_status = 'Scheduled'
+          AND followup_scheduled_date IS NOT NULL
+          AND TRIM(followup_scheduled_date) != ''
+        """
+    ).fetchall()
+
+    for r in fu_rows:
+        fu_date = r["followup_scheduled_date"]
+        fu_time = (r["followup_scheduled_time"] or "00:00").strip()
+        try:
+            fu_dt = datetime.strptime(f"{fu_date} {fu_time}", "%Y-%m-%d %H:%M")
+        except ValueError:
+            try:
+                fu_dt = datetime.strptime(fu_date, "%Y-%m-%d")
+            except ValueError:
+                continue
+
+        if now_local >= fu_dt:
+            new_status = "Followed Up" if r["status"] == "Sent" else r["status"]
+            conn.execute(
+                """
+                UPDATE clients
+                SET followup_status = 'Sent',
+                    status = ?,
+                    date_sent = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (new_status, fu_date, now_utc, r["id"]),
+            )
     conn.commit()
 
 

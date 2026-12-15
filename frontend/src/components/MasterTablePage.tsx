@@ -20,6 +20,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Repeat,
   Search,
   Send,
   Trash2,
@@ -49,6 +50,7 @@ import {
   formatTime12h,
   getDaysWithoutReply,
   getDemoAppBadgeClasses,
+  getFollowupBadgeMeta,
   getPaymentStatusClasses,
   getStatusSelectClasses,
   getTodayIso,
@@ -124,6 +126,9 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
   const [schedulingClientId, setSchedulingClientId] = useState<number | null>(null);
   const [schedDateDraft, setSchedDateDraft] = useState<string>("");
   const [schedTimeDraft, setSchedTimeDraft] = useState<string>("09:00");
+  const [schedulingFuId, setSchedulingFuId] = useState<number | null>(null);
+  const [fuDateDraft, setFuDateDraft] = useState<string>("");
+  const [fuTimeDraft, setFuTimeDraft] = useState<string>("09:00");
   const [showSheetsModal, setShowSheetsModal] = useState(false);
   const [showTabMenu, setShowTabMenu] = useState(false);
   const [openRowMenuId, setOpenRowMenuId] = useState<number | null>(null);
@@ -330,6 +335,43 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : "Failed to update scheduled date.",
+        "error"
+      );
+    }
+  };
+
+  const handleSaveFollowUpSchedule = async (
+    client: ClientRecord,
+    dateVal: string | null,
+    timeVal: string | null
+  ) => {
+    try {
+      const stage = client.followup_stage === "secondary" ? "secondary" : "primary";
+      const isDue = dateVal ? isScheduledTimeDue(dateVal, timeVal || "09:00") : false;
+      const updated = await updateClient(client.id, {
+        followup_stage: stage,
+        followup_status: dateVal ? (isDue ? "Sent" : "Scheduled") : "Drafted",
+        followup_scheduled_date: dateVal,
+        followup_scheduled_time: dateVal ? timeVal || "09:00" : null,
+        ...(isDue && client.status === "Sent"
+          ? { status: "Followed Up", date_sent: dateVal! }
+          : {}),
+      });
+      onClientUpdated(updated);
+      setSchedulingFuId(null);
+      onNotify(
+        dateVal
+          ? isDue
+            ? `${client.company_name} follow-up marked Sent`
+            : `${client.company_name} follow-up scheduled for ${formatShortDate(
+                dateVal
+              )} · ${formatTime12h(timeVal || "09:00")}`
+          : `Cleared follow-up schedule for ${client.company_name}`,
+        "success"
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Failed to schedule follow-up.",
         "error"
       );
     }
@@ -1007,20 +1049,91 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
                         ) : ["Sent", "Followed Up", "Replied", "Demo Booked", "Proposal Sent", "Accepted"].includes(
                             client.status
                           ) ? (
-                          <div className="flex flex-col items-start gap-0.5">
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
-                              <Send className="h-3 w-3" />
-                              Sent
-                            </span>
-                            <span className="pl-1 text-[10px] text-slate-400">
-                              {formatShortDate(
-                                client.scheduled_email_date || client.date_sent
-                              )}
-                              {client.scheduled_email_time
-                                ? ` · ${formatTime12h(client.scheduled_email_time)}`
-                                : ""}
-                            </span>
-                          </div>
+                          (() => {
+                            const fuBadge = getFollowupBadgeMeta(client);
+                            return (
+                              <div className="flex flex-col items-start gap-1">
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
+                                  <Send className="h-3 w-3" />
+                                  Sent
+                                </span>
+                                <span className="pl-1 text-[10px] text-slate-400">
+                                  {formatShortDate(
+                                    client.scheduled_email_date || client.date_sent
+                                  )}
+                                  {client.scheduled_email_time
+                                    ? ` · ${formatTime12h(client.scheduled_email_time)}`
+                                    : ""}
+                                </span>
+
+                                {fuBadge && (
+                                  schedulingFuId === client.id ? (
+                                    <div className="mt-1 flex flex-wrap items-center gap-1">
+                                      <input
+                                        type="date"
+                                        value={fuDateDraft}
+                                        onChange={(e) => setFuDateDraft(e.target.value)}
+                                        className="rounded-lg border border-violet-400 bg-white px-2 py-0.5 text-[11px] text-slate-900"
+                                      />
+                                      <TimePicker12h
+                                        compact
+                                        value={fuTimeDraft}
+                                        onChange={setFuTimeDraft}
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (fuDateDraft) {
+                                            handleSaveFollowUpSchedule(
+                                              client,
+                                              fuDateDraft,
+                                              fuTimeDraft
+                                            );
+                                          }
+                                        }}
+                                        className="rounded-lg bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-white"
+                                      >
+                                        Save
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setSchedulingFuId(null)}
+                                        className="rounded-lg p-0.5 text-slate-400 hover:bg-slate-100"
+                                      >
+                                        <X className="h-3 w-3" />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="mt-0.5 flex flex-col items-start gap-0.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSchedulingFuId(client.id);
+                                          setFuDateDraft(
+                                            client.followup_scheduled_date ||
+                                              getTomorrowIso()
+                                          );
+                                          setFuTimeDraft(
+                                            client.followup_scheduled_time || "09:00"
+                                          );
+                                        }}
+                                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold transition hover:opacity-80 ${fuBadge.classes}`}
+                                        title="Click to schedule or reschedule follow-up date & time"
+                                      >
+                                        <Repeat className="h-2.5 w-2.5" />
+                                        {fuBadge.label}
+                                      </button>
+                                      {fuBadge.sublabel && (
+                                        <span className="pl-1 text-[10px] text-slate-400">
+                                          {fuBadge.sublabel}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )
+                                )}
+                              </div>
+                            );
+                          })()
                         ) : client.scheduled_email_date ? (
                           (() => {
                             const todayIso = getTodayIso();
