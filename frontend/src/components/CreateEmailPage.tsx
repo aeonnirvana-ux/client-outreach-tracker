@@ -51,7 +51,11 @@ type EmailSubTab =
 type FollowUpInnerTab = "primary" | "secondary";
 type CreatedScheduledInnerTab = "all" | "in_app_drafted" | "scheduled";
 
-const GMAIL_ACCOUNT = "aeonnirvana@gmail.com";
+const SENDER_ACCOUNTS = [
+  { email: "aeon@aeonnirvana.com", label: "Workspace" },
+  { email: "aeonnirvana@gmail.com", label: "Gmail" },
+] as const;
+const SENDER_STORAGE_KEY = "outreach_active_sender_email";
 const SUBJECT_STORAGE_KEY = "outreach_email_default_subject";
 const BODY_STORAGE_KEY = "outreach_email_default_body";
 
@@ -77,6 +81,7 @@ function applyTemplate(text: string, client: ClientRecord): string {
 }
 
 function buildGmailComposeUrl(opts: {
+  fromAccount: string;
   to: string;
   cc?: string;
   bcc?: string;
@@ -84,7 +89,7 @@ function buildGmailComposeUrl(opts: {
   body?: string;
 }): string {
   const params = new URLSearchParams();
-  params.set("authuser", GMAIL_ACCOUNT);
+  params.set("authuser", opts.fromAccount);
   params.set("view", "cm");
   params.set("fs", "1");
   params.set("to", opts.to.trim());
@@ -103,6 +108,25 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
   onNotify,
 }) => {
   const [subTab, setSubTab] = useState<EmailSubTab>("not_created");
+  const [activeSender, setActiveSender] = useState<string>(() => {
+    try {
+      const saved = window.localStorage.getItem(SENDER_STORAGE_KEY);
+      if (saved && SENDER_ACCOUNTS.some((a) => a.email === saved)) return saved;
+    } catch {
+      // ignore
+    }
+    return SENDER_ACCOUNTS[0].email;
+  });
+
+  const handleSelectSender = (email: string) => {
+    setActiveSender(email);
+    try {
+      window.localStorage.setItem(SENDER_STORAGE_KEY, email);
+    } catch {
+      // ignore
+    }
+    onNotify(`Switched sender inbox to ${email}`, "success");
+  };
   const [createdScheduledTab, setCreatedScheduledTab] =
     useState<CreatedScheduledInnerTab>("all");
   const [followUpTab, setFollowUpTab] = useState<FollowUpInnerTab>("primary");
@@ -416,6 +440,7 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
       onClientUpdated(updated);
 
       const url = buildGmailComposeUrl({
+        fromAccount: activeSender,
         to: composeTo,
         cc: composeCc,
         bcc: composeBcc,
@@ -515,7 +540,7 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
   };
 
   const draftsUrl = `https://mail.google.com/mail/?authuser=${encodeURIComponent(
-    GMAIL_ACCOUNT
+    activeSender
   )}#drafts`;
 
   const cards: {
@@ -574,10 +599,39 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
             <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
               Create Email
             </h1>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-3 py-1 text-xs font-medium text-rose-700 ring-1 ring-inset ring-rose-600/15">
-              <Mail className="h-3.5 w-3.5" />
-              {GMAIL_ACCOUNT}
-            </span>
+            <div
+              role="group"
+              aria-label="Select sender email account"
+              className="inline-flex flex-wrap items-center gap-1 rounded-2xl bg-slate-100 p-1 ring-1 ring-inset ring-slate-200/80"
+            >
+              {SENDER_ACCOUNTS.map((acct) => {
+                const isSelected = activeSender === acct.email;
+                return (
+                  <button
+                    key={acct.email}
+                    type="button"
+                    onClick={() => handleSelectSender(acct.email)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-xs font-medium transition ${
+                      isSelected
+                        ? "bg-slate-900 text-white shadow-sm"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <Mail className="h-3.5 w-3.5" />
+                    <span>{acct.email}</span>
+                    <span
+                      className={`rounded-full px-1.5 py-0.2 text-[10px] font-semibold ${
+                        isSelected
+                          ? "bg-white/20 text-white"
+                          : "bg-slate-200/80 text-slate-500"
+                      }`}
+                    >
+                      {acct.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
           <p className="mt-1 text-sm text-slate-500">
             Compose new outreach, manage scheduled mails, or launch Primary & Secondary Follow-Up drafts straight into Gmail.
@@ -1271,6 +1325,32 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
               onSubmit={handleCreateGmailDraft}
               className="space-y-4 px-6 py-5"
             >
+              {/* Quick Sender Account Switcher inside Composer */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-slate-50 px-3.5 py-2 ring-1 ring-slate-200/70">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  From Inbox
+                </span>
+                <div className="inline-flex items-center gap-1">
+                  {SENDER_ACCOUNTS.map((acct) => {
+                    const isSelected = activeSender === acct.email;
+                    return (
+                      <button
+                        key={acct.email}
+                        type="button"
+                        onClick={() => handleSelectSender(acct.email)}
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                          isSelected
+                            ? "bg-slate-900 text-white shadow-xs"
+                            : "bg-white text-slate-600 ring-1 ring-slate-200 hover:text-slate-900"
+                        }`}
+                      >
+                        {acct.email}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
                   <label className="label-apple">To</label>
@@ -1328,7 +1408,7 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <span className="text-[11px] text-slate-400">
-                  Saved permanently in SQLite · Gmail: {GMAIL_ACCOUNT}
+                  Saved permanently · Inbox: {activeSender}
                 </span>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
