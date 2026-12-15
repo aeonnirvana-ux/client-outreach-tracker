@@ -1,18 +1,22 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import {
   AlertCircle,
+  Archive,
   Ban,
   BarChart3,
   CalendarClock,
-  CheckCircle2,
   DollarSign,
+  Layers,
   Linkedin,
   Mail,
+  MailCheck,
+  PieChart as PieChartIcon,
   Send,
   TrendingUp,
   Users,
 } from "lucide-react";
 import {
+  BatchRecord,
   CLIENT_STATUS_OPTIONS,
   ClientRecord,
   ClientStatus,
@@ -28,6 +32,7 @@ import {
 
 interface DashboardPageProps {
   clients: ClientRecord[];
+  batches: BatchRecord[];
 }
 
 const SENT_STATUSES = new Set<ClientStatus>([
@@ -59,9 +64,245 @@ const STATUS_BAR_COLORS: Record<ClientStatus, string> = {
   Declined: "bg-rose-500",
 };
 
-export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
+function hasValidEmail(c: ClientRecord): boolean {
+  const e = (c.client_email || "").trim();
+  return e.includes("@") && e.includes(".");
+}
+
+interface DonutSlice {
+  label: string;
+  value: number;
+  color: string;
+}
+
+const SvgDonutChart: React.FC<{
+  slices: DonutSlice[];
+  size?: number;
+  strokeWidth?: number;
+  centerLabel?: string;
+  centerValue?: string | number;
+}> = ({ slices, size = 148, strokeWidth = 22, centerLabel, centerValue }) => {
+  const total = slices.reduce((s, x) => s + x.value, 0);
+  const radius = (size - strokeWidth) / 2;
+  const circumference = 2 * Math.PI * radius;
+  let cumulative = 0;
+
+  return (
+    <div
+      className="relative inline-flex shrink-0 items-center justify-center"
+      style={{ width: size, height: size }}
+    >
+      <svg width={size} height={size} className="-rotate-90">
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="transparent"
+          stroke="#F1F5F9"
+          strokeWidth={strokeWidth}
+        />
+        {total > 0 &&
+          slices
+            .filter((s) => s.value > 0)
+            .map((slice) => {
+              const frac = slice.value / total;
+              const dash = frac * circumference;
+              const offset = -cumulative * circumference;
+              cumulative += frac;
+              return (
+                <circle
+                  key={slice.label}
+                  cx={size / 2}
+                  cy={size / 2}
+                  r={radius}
+                  fill="transparent"
+                  stroke={slice.color}
+                  strokeWidth={strokeWidth}
+                  strokeDasharray={`${dash} ${circumference}`}
+                  strokeDashoffset={offset}
+                  strokeLinecap="butt"
+                  className="transition-all duration-500"
+                >
+                  <title>{`${slice.label}: ${slice.value} (${Math.round(
+                    frac * 100
+                  )}%)`}</title>
+                </circle>
+              );
+            })}
+      </svg>
+      {(centerValue !== undefined || centerLabel) && (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+          {centerValue !== undefined && (
+            <span className="text-lg font-bold tracking-tight text-slate-900">
+              {centerValue}
+            </span>
+          )}
+          {centerLabel && (
+            <span className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
+              {centerLabel}
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const SvgLineChart: React.FC<{
+  points: { label: string; total: number; email: number; linkedin: number }[];
+  height?: number;
+}> = ({ points, height = 165 }) => {
+  const width = 560;
+  const padX = 28;
+  const padTop = 18;
+  const padBottom = 26;
+  const chartW = width - padX * 2;
+  const chartH = height - padTop - padBottom;
+  const maxVal = Math.max(1, ...points.map((p) => p.total));
+
+  const coords = points.map((p, idx) => {
+    const x =
+      points.length > 1
+        ? padX + (idx / (points.length - 1)) * chartW
+        : padX + chartW / 2;
+    const y = padTop + chartH - (p.total / maxVal) * chartH;
+    return { ...p, x, y };
+  });
+
+  const linePath = coords
+    .map((c, i) => `${i === 0 ? "M" : "L"} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
+    .join(" ");
+
+  const areaPath =
+    coords.length > 0
+      ? `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${(
+          padTop + chartH
+        ).toFixed(1)} L ${coords[0].x.toFixed(1)} ${(padTop + chartH).toFixed(
+          1
+        )} Z`
+      : "";
+
+  return (
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      className="h-auto w-full overflow-visible"
+    >
+      <defs>
+        <linearGradient id="outreachAreaGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#2563EB" stopOpacity="0.22" />
+          <stop offset="100%" stopColor="#2563EB" stopOpacity="0.01" />
+        </linearGradient>
+      </defs>
+
+      {/* Horizontal grid lines */}
+      {[0, 0.5, 1].map((t) => {
+        const y = padTop + chartH - t * chartH;
+        const val = Math.round(t * maxVal);
+        return (
+          <g key={t}>
+            <line
+              x1={padX}
+              y1={y}
+              x2={width - padX}
+              y2={y}
+              stroke="#E2E8F0"
+              strokeDasharray="3 3"
+              strokeWidth="1"
+            />
+            <text
+              x={padX - 6}
+              y={y + 3}
+              textAnchor="end"
+              className="fill-slate-400 text-[9px]"
+            >
+              {val}
+            </text>
+          </g>
+        );
+      })}
+
+      {/* Area fill */}
+      {areaPath && <path d={areaPath} fill="url(#outreachAreaGrad)" />}
+
+      {/* Line stroke */}
+      {linePath && (
+        <path
+          d={linePath}
+          fill="none"
+          stroke="#2563EB"
+          strokeWidth="2.5"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
+      )}
+
+      {/* Data points + x labels */}
+      {coords.map((c, idx) => (
+        <g key={c.label}>
+          <circle
+            cx={c.x}
+            cy={c.y}
+            r={c.total > 0 ? 4 : 2.5}
+            fill={c.total > 0 ? "#2563EB" : "#CBD5E1"}
+            stroke="#FFFFFF"
+            strokeWidth="1.5"
+          >
+            <title>{`${c.label}: ${c.total} total (${c.email} Email, ${c.linkedin} LinkedIn)`}</title>
+          </circle>
+          {(idx % 2 === 0 || idx === coords.length - 1) && (
+            <text
+              x={c.x}
+              y={height - 6}
+              textAnchor="middle"
+              className="fill-slate-400 text-[9px]"
+            >
+              {c.label}
+            </text>
+          )}
+        </g>
+      ))}
+    </svg>
+  );
+};
+
+const MiniSparkline: React.FC<{ values: number[]; color?: string }> = ({
+  values,
+  color = "#2563EB",
+}) => {
+  const width = 120;
+  const height = 32;
+  const maxVal = Math.max(1, ...values);
+  const pts = values
+    .map((v, i) => {
+      const x = values.length > 1 ? (i / (values.length - 1)) * width : width / 2;
+      const y = height - 4 - (v / maxVal) * (height - 8);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+
+  return (
+    <svg width={width} height={height} className="overflow-visible">
+      <polyline
+        fill="none"
+        stroke={color}
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        points={pts}
+      />
+    </svg>
+  );
+};
+
+export const DashboardPage: React.FC<DashboardPageProps> = ({
+  clients,
+  batches,
+}) => {
+  const [selectedBatchFilter, setSelectedBatchFilter] = useState<string>("all");
+
   const analytics = useMemo(() => {
     const active = clients.filter((c) => !c.is_archived);
+    const archivedList = clients.filter((c) => Boolean(c.is_archived));
     const emailList = active.filter((c) => (c.channel || "email") === "email");
     const liList = active.filter((c) => c.channel === "linkedin");
 
@@ -72,6 +313,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
     const totalReplied = active.filter((c) => REPLIED_STATUSES.has(c.status)).length;
     const accepted = active.filter((c) => c.status === "Accepted").length;
     const declined = active.filter((c) => c.status === "Declined").length;
+    const withEmailCount = active.filter(hasValidEmail).length;
 
     const totalPipeline = active.reduce(
       (sum, c) =>
@@ -94,21 +336,32 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
     }));
     const maxStatusCount = Math.max(1, ...statusCounts.map((s) => s.count));
 
+    // Overall pie slices
+    const overallPieSlices: DonutSlice[] = [
+      { label: "Client Logged", value: clientLogged, color: "#94A3B8" },
+      { label: "Drafted", value: drafted, color: "#64748B" },
+      { label: "Scheduled", value: scheduled, color: "#8B5CF6" },
+      { label: "Sent / Active", value: Math.max(0, totalSent - accepted), color: "#2563EB" },
+      { label: "Accepted", value: accepted, color: "#10B981" },
+      { label: "Declined", value: declined, color: "#F43F5E" },
+      { label: "Archived", value: archivedList.length, color: "#F59E0B" },
+    ];
+
     // Demo app breakdown
     const demoApps = DEMO_APP_OPTIONS.map((app) => {
       const matched = active.filter((c) => c.demo_app_sent === app);
       const val = matched.reduce(
-        (s, c) => (c.status !== "Declined" && c.deal_value_usd ? s + c.deal_value_usd : s),
+        (s, c) =>
+          c.status !== "Declined" && c.deal_value_usd ? s + c.deal_value_usd : s,
         0
       );
       return { app, count: matched.length, value: val };
     });
     const maxDemoCount = Math.max(1, ...demoApps.map((d) => d.count));
 
-    // Last 14 days activity
+    // Last 14 days activity (for line chart + bar chart)
     const today = new Date();
-    const dailyActivity: { iso: string; label: string; email: number; linkedin: number }[] =
-      [];
+    const last14Dates: { iso: string; label: string }[] = [];
     for (let i = 13; i >= 0; i--) {
       const dt = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
       const iso = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(
@@ -116,17 +369,86 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
         "0"
       )}-${String(dt.getDate()).padStart(2, "0")}`;
       const label = dt.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-      dailyActivity.push({
-        iso,
-        label,
-        email: emailList.filter((c) => c.date_sent === iso).length,
-        linkedin: liList.filter((c) => c.date_sent === iso).length,
-      });
+      last14Dates.push({ iso, label });
     }
-    const maxDaily = Math.max(
-      1,
-      ...dailyActivity.map((d) => d.email + d.linkedin)
-    );
+
+    const dailyActivity = last14Dates.map(({ iso, label }) => {
+      const em = emailList.filter((c) => c.date_sent === iso).length;
+      const li = liList.filter((c) => c.date_sent === iso).length;
+      return { iso, label, email: em, linkedin: li, total: em + li };
+    });
+    const maxDaily = Math.max(1, ...dailyActivity.map((d) => d.total));
+
+    // Batch-wise comprehensive stats (includes archived & declined per batch!)
+    const batchStats = batches.map((batch) => {
+      const allInBatch = clients.filter((c) => c.batch_id === batch.id);
+      const activeInBatch = allInBatch.filter((c) => !c.is_archived);
+      const archivedInBatch = allInBatch.filter((c) => Boolean(c.is_archived)).length;
+      const loggedInBatch = activeInBatch.filter(
+        (c) => c.status === "Client Logged"
+      ).length;
+      const draftedInBatch = activeInBatch.filter(
+        (c) => c.status === "Drafted"
+      ).length;
+      const scheduledInBatch = activeInBatch.filter(
+        (c) => c.status === "Scheduled"
+      ).length;
+      const sentInBatch = activeInBatch.filter((c) =>
+        SENT_STATUSES.has(c.status)
+      ).length;
+      const acceptedInBatch = activeInBatch.filter(
+        (c) => c.status === "Accepted"
+      ).length;
+      const declinedInBatch = activeInBatch.filter(
+        (c) => c.status === "Declined"
+      ).length;
+      const withEmailInBatch = allInBatch.filter(hasValidEmail).length;
+      const missingEmailInBatch = allInBatch.length - withEmailInBatch;
+      const emailCoveragePct =
+        allInBatch.length > 0
+          ? Math.round((withEmailInBatch / allInBatch.length) * 100)
+          : 0;
+      const pipelineInBatch = activeInBatch.reduce(
+        (s, c) =>
+          c.status !== "Declined" && c.deal_value_usd ? s + c.deal_value_usd : s,
+        0
+      );
+
+      const sparkline = last14Dates.map(
+        ({ iso }) => allInBatch.filter((c) => c.date_sent === iso).length
+      );
+
+      const pieSlices: DonutSlice[] = [
+        { label: "Client Logged", value: loggedInBatch, color: "#94A3B8" },
+        { label: "Drafted", value: draftedInBatch, color: "#64748B" },
+        { label: "Scheduled", value: scheduledInBatch, color: "#8B5CF6" },
+        { label: "Sent", value: Math.max(0, sentInBatch - acceptedInBatch), color: "#2563EB" },
+        { label: "Accepted", value: acceptedInBatch, color: "#10B981" },
+        { label: "Declined", value: declinedInBatch, color: "#F43F5E" },
+        { label: "Archived", value: archivedInBatch, color: "#F59E0B" },
+      ];
+
+      return {
+        id: batch.id,
+        name: batch.name,
+        total: allInBatch.length,
+        logged: loggedInBatch,
+        drafted: draftedInBatch,
+        scheduled: scheduledInBatch,
+        sent: sentInBatch,
+        accepted: acceptedInBatch,
+        declined: declinedInBatch,
+        archived: archivedInBatch,
+        withEmail: withEmailInBatch,
+        missingEmail: missingEmailInBatch,
+        emailCoveragePct,
+        pipeline: pipelineInBatch,
+        sparkline,
+        pieSlices,
+      };
+    });
+
+    const maxBatchTotal = Math.max(1, ...batchStats.map((b) => b.total));
 
     // Action needed today
     const todayIso = getTodayIso();
@@ -146,6 +468,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
 
     return {
       totalAll: active.length,
+      archivedCount: archivedList.length,
       emailCount: emailList.length,
       liCount: liList.length,
       emailSent: emailList.filter((c) => SENT_STATUSES.has(c.status)).length,
@@ -161,26 +484,34 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
       totalReplied,
       accepted,
       declined,
+      withEmailCount,
       totalPipeline,
       acceptedRevenue,
       replyRate,
       winRate,
       statusCounts,
       maxStatusCount,
+      overallPieSlices,
       demoApps,
       maxDemoCount,
       dailyActivity,
       maxDaily,
+      batchStats,
+      maxBatchTotal,
       overdueList,
       scheduledToday,
     };
-  }, [clients]);
+  }, [clients, batches]);
 
-  const emailPct =
-    analytics.totalAll > 0
-      ? Math.round((analytics.emailCount / analytics.totalAll) * 100)
-      : 100;
-  const liPct = analytics.totalAll > 0 ? 100 - emailPct : 0;
+  const visibleBatches =
+    selectedBatchFilter === "all"
+      ? analytics.batchStats
+      : analytics.batchStats.filter((b) => String(b.id) === selectedBatchFilter);
+
+  const channelPieSlices: DonutSlice[] = [
+    { label: "Email", value: analytics.emailCount, color: "#2563EB" },
+    { label: "LinkedIn", value: analytics.liCount, color: "#0A66C2" },
+  ];
 
   return (
     <div className="space-y-6">
@@ -191,15 +522,18 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
             Executive Dashboard
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Unified view of all Email + LinkedIn outreach, conversions, pipeline value, and daily momentum.
+            Collective Email + LinkedIn analytics, batch-wise status board, pie charts, line trends, and bar graphs.
           </p>
         </div>
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 font-semibold text-blue-700">
             <Mail className="h-3.5 w-3.5" /> {analytics.emailCount} Email
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-50 px-3 py-1 font-semibold text-[#0A66C2]">
             <Linkedin className="h-3.5 w-3.5" /> {analytics.liCount} LinkedIn
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 font-semibold text-amber-800">
+            <Archive className="h-3.5 w-3.5" /> {analytics.archivedCount} Archived
           </span>
         </div>
       </div>
@@ -208,7 +542,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Total Clients</span>
+            <span className="text-xs font-medium text-slate-500">Active Clients</span>
             <Users className="h-4 w-4 text-slate-400" />
           </div>
           <p className="mt-2 text-2xl font-semibold text-slate-900">
@@ -234,6 +568,21 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
 
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card">
           <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">With Email</span>
+            <MailCheck className="h-4 w-4 text-emerald-600" />
+          </div>
+          <p className="mt-2 text-2xl font-semibold text-slate-900">
+            {analytics.withEmailCount}
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-400">
+            {analytics.totalAll > 0
+              ? `${Math.round((analytics.withEmailCount / analytics.totalAll) * 100)}% coverage`
+              : "0%"}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card">
+          <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500">Replies</span>
             <TrendingUp className="h-4 w-4 text-cyan-600" />
           </div>
@@ -247,27 +596,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
 
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Accepted</span>
-            <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-          </div>
-          <p className="mt-2 text-2xl font-semibold text-emerald-700">
-            {analytics.accepted}
-          </p>
-          <p className="mt-0.5 text-[11px] text-emerald-600">
-            {analytics.winRate}% win rate
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card">
-          <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500">Declined</span>
             <Ban className="h-4 w-4 text-rose-500" />
           </div>
           <p className="mt-2 text-2xl font-semibold text-rose-600">
             {analytics.declined}
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-400">
-            Counted in total
+          <p className="mt-0.5 text-[11px] text-amber-700">
+            {analytics.archivedCount} archived
           </p>
         </div>
 
@@ -279,25 +615,330 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
           <p className="mt-2 text-2xl font-semibold text-slate-900">
             {formatCurrency(analytics.totalPipeline)}
           </p>
-          {analytics.acceptedRevenue > 0 && (
-            <p className="mt-0.5 text-[11px] font-semibold text-emerald-600">
-              {formatCurrency(analytics.acceptedRevenue)} won
-            </p>
-          )}
+          <p className="mt-0.5 text-[11px] font-semibold text-emerald-600">
+            {analytics.accepted} won · {formatCurrency(analytics.acceptedRevenue)}
+          </p>
         </div>
       </div>
 
-      {/* Charts Row 1: Pipeline Funnel + Channel Split */}
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {/* NEW: BATCH-WISE STATUS BOARD WITH PER-BATCH CHARTS                  */}
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      <div className="space-y-4 rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-slate-900 text-white">
+              <Layers className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                Batch-Wise Status Board
+              </h2>
+              <p className="text-xs text-slate-500">
+                Logged, Emails Inserted, Scheduled, Sent, Declined, Archived & individual charts per batch
+              </p>
+            </div>
+          </div>
+
+          {/* Batch Filter Pills */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSelectedBatchFilter("all")}
+              className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                selectedBatchFilter === "all"
+                  ? "bg-slate-900 text-white"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200/70"
+              }`}
+            >
+              All Batches ({analytics.batchStats.length})
+            </button>
+            {analytics.batchStats.map((b) => (
+              <button
+                key={b.id}
+                type="button"
+                onClick={() => setSelectedBatchFilter(String(b.id))}
+                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                  selectedBatchFilter === String(b.id)
+                    ? "bg-slate-900 text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200/70"
+                }`}
+              >
+                {b.name} ({b.total})
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Batch-Wise Comparison Stacked Bar Chart */}
+        {analytics.batchStats.length > 0 && (
+          <div className="rounded-2xl border border-slate-100 bg-slate-50/60 p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-700">
+                Batch Comparison Bar Graph
+              </span>
+              <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-slate-400" /> Logged
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-violet-500" /> Scheduled
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-blue-600" /> Sent
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-rose-500" /> Declined
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-amber-500" /> Archived
+                </span>
+              </div>
+            </div>
+            <div className="space-y-2.5">
+              {analytics.batchStats.map((b) => {
+                const rowWidthPct =
+                  b.total > 0
+                    ? Math.max(8, Math.round((b.total / analytics.maxBatchTotal) * 100))
+                    : 0;
+                const seg = (n: number) =>
+                  b.total > 0 ? `${(n / b.total) * 100}%` : "0%";
+                return (
+                  <div
+                    key={b.id}
+                    className="grid grid-cols-12 items-center gap-3 text-xs"
+                  >
+                    <div className="col-span-3 truncate font-semibold text-slate-800 sm:col-span-2">
+                      {b.name}
+                    </div>
+                    <div className="col-span-7 sm:col-span-8">
+                      <div
+                        className="flex h-3.5 overflow-hidden rounded-full bg-slate-200/70"
+                        style={{ width: `${rowWidthPct}%` }}
+                      >
+                        <div
+                          className="bg-slate-400"
+                          style={{ width: seg(b.logged + b.drafted) }}
+                          title={`Logged/Drafted: ${b.logged + b.drafted}`}
+                        />
+                        <div
+                          className="bg-violet-500"
+                          style={{ width: seg(b.scheduled) }}
+                          title={`Scheduled: ${b.scheduled}`}
+                        />
+                        <div
+                          className="bg-blue-600"
+                          style={{ width: seg(b.sent) }}
+                          title={`Sent: ${b.sent}`}
+                        />
+                        <div
+                          className="bg-rose-500"
+                          style={{ width: seg(b.declined) }}
+                          title={`Declined: ${b.declined}`}
+                        />
+                        <div
+                          className="bg-amber-500"
+                          style={{ width: seg(b.archived) }}
+                          title={`Archived: ${b.archived}`}
+                        />
+                      </div>
+                    </div>
+                    <div className="col-span-2 text-right font-semibold text-slate-600">
+                      {b.total} total
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Per-Batch Cards with Individual Pie Chart, Email Coverage Bar & Sparkline */}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {visibleBatches.map((b) => (
+            <div
+              key={b.id}
+              className="rounded-2xl border border-slate-200/80 bg-white p-5 transition hover:border-slate-300"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-base font-semibold text-slate-900">
+                      {b.name}
+                    </h3>
+                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                      {b.total} clients
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Emails in details:{" "}
+                    <strong className="text-slate-900">
+                      {b.withEmail} / {b.total}
+                    </strong>{" "}
+                    ({b.emailCoveragePct}%)
+                    {b.missingEmail > 0 && (
+                      <span className="ml-1.5 text-amber-700">
+                        · {b.missingEmail} missing
+                      </span>
+                    )}
+                  </p>
+                </div>
+
+                <div className="text-right">
+                  <span className="block text-[10px] font-medium uppercase tracking-wider text-slate-400">
+                    14d Trend
+                  </span>
+                  <MiniSparkline values={b.sparkline} />
+                </div>
+              </div>
+
+              {/* Email Coverage Progress Bar */}
+              <div className="mt-3">
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    className="h-full rounded-full bg-emerald-500 transition-all duration-500"
+                    style={{ width: `${b.emailCoveragePct}%` }}
+                  />
+                </div>
+              </div>
+
+              {/* Batch Mini Pie Chart + Metrics Grid */}
+              <div className="mt-4 flex flex-col items-center gap-4 sm:flex-row">
+                <SvgDonutChart
+                  slices={b.pieSlices}
+                  size={120}
+                  strokeWidth={18}
+                  centerValue={b.total}
+                  centerLabel="Clients"
+                />
+
+                <div className="grid w-full flex-1 grid-cols-2 gap-2 text-xs sm:grid-cols-3">
+                  <div className="rounded-xl bg-slate-50 p-2.5">
+                    <span className="block text-[10px] font-medium text-slate-500">
+                      Clients Logged
+                    </span>
+                    <span className="mt-0.5 block text-base font-bold text-slate-900">
+                      {b.logged}
+                    </span>
+                  </div>
+                  <div className="rounded-xl bg-blue-50/70 p-2.5">
+                    <span className="block text-[10px] font-medium text-blue-700">
+                      Emails Sent
+                    </span>
+                    <span className="mt-0.5 block text-base font-bold text-blue-800">
+                      {b.sent}
+                    </span>
+                  </div>
+                  <div className="rounded-xl bg-violet-50/70 p-2.5">
+                    <span className="block text-[10px] font-medium text-violet-700">
+                      Scheduled
+                    </span>
+                    <span className="mt-0.5 block text-base font-bold text-violet-800">
+                      {b.scheduled}
+                    </span>
+                  </div>
+                  <div className="rounded-xl bg-slate-100/80 p-2.5">
+                    <span className="block text-[10px] font-medium text-slate-600">
+                      Drafted
+                    </span>
+                    <span className="mt-0.5 block text-base font-bold text-slate-800">
+                      {b.drafted}
+                    </span>
+                  </div>
+                  <div className="rounded-xl bg-rose-50/70 p-2.5">
+                    <span className="block text-[10px] font-medium text-rose-700">
+                      Declined
+                    </span>
+                    <span className="mt-0.5 block text-base font-bold text-rose-700">
+                      {b.declined}
+                    </span>
+                  </div>
+                  <div className="rounded-xl bg-amber-50/80 p-2.5">
+                    <span className="block text-[10px] font-medium text-amber-800">
+                      Archived
+                    </span>
+                    <span className="mt-0.5 block text-base font-bold text-amber-800">
+                      {b.archived}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {/* OVERALL CHARTS: LINE CHART + PIE/DONUT CHARTS + BAR GRAPHS          */}
+      {/* ═══════════════════════════════════════════════════════════════════ */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-        {/* Outreach Funnel Bar Chart */}
+        {/* Smooth Line / Area Chart: 14-Day Outreach Trend */}
+        <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-card lg:col-span-2">
+          <div className="mb-3 flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                14-Day Outreach Trend (Line Chart)
+              </h2>
+              <p className="text-xs text-slate-400">
+                Daily logged & sent momentum across Email and LinkedIn
+              </p>
+            </div>
+            <TrendingUp className="h-4 w-4 text-blue-600" />
+          </div>
+          <SvgLineChart points={analytics.dailyActivity} />
+        </div>
+
+        {/* Pie / Donut Chart: Overall Status Mix */}
+        <div className="flex flex-col justify-between rounded-3xl border border-slate-200/80 bg-white p-6 shadow-card">
+          <div className="mb-3 flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Overall Status Pie Chart
+              </h2>
+              <p className="text-xs text-slate-400">
+                Share across all statuses & archived
+              </p>
+            </div>
+            <PieChartIcon className="h-4 w-4 text-slate-400" />
+          </div>
+
+          <div className="my-2 flex items-center justify-center">
+            <SvgDonutChart
+              slices={analytics.overallPieSlices}
+              size={156}
+              strokeWidth={24}
+              centerValue={clients.length}
+              centerLabel="All-Time"
+            />
+          </div>
+
+          <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+            {analytics.overallPieSlices.map((s) => (
+              <div key={s.label} className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 truncate text-slate-600">
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: s.color }}
+                  />
+                  {s.label}
+                </span>
+                <strong className="text-slate-900">{s.value}</strong>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Charts Row 2: Pipeline Stage Bar Graph + Channel Donut Pie */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-card lg:col-span-2">
           <div className="mb-4 flex items-center justify-between">
             <div>
               <h2 className="text-sm font-semibold text-slate-900">
-                Pipeline Stage Distribution
+                Pipeline Stage Distribution (Bar Graph)
               </h2>
               <p className="text-xs text-slate-400">
-                All Email + LinkedIn clients by current status
+                Active Email + LinkedIn clients by current status
               </p>
             </div>
             <BarChart3 className="h-4 w-4 text-slate-400" />
@@ -307,7 +948,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
             {analytics.statusCounts.map(({ status, count }) => {
               const widthPct = Math.round((count / analytics.maxStatusCount) * 100);
               return (
-                <div key={status} className="grid grid-cols-12 items-center gap-3 text-xs">
+                <div
+                  key={status}
+                  className="grid grid-cols-12 items-center gap-3 text-xs"
+                >
                   <div className="col-span-4 truncate font-medium text-slate-600 sm:col-span-3">
                     {status}
                   </div>
@@ -326,43 +970,33 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
           </div>
         </div>
 
-        {/* Channel Split: Email vs LinkedIn */}
+        {/* Channel Split Pie Chart */}
         <div className="flex flex-col justify-between rounded-3xl border border-slate-200/80 bg-white p-6 shadow-card">
           <div>
             <h2 className="text-sm font-semibold text-slate-900">
-              Email vs LinkedIn Split
+              Email vs LinkedIn (Pie Chart)
             </h2>
             <p className="text-xs text-slate-400">
               Channel share & conversion comparison
             </p>
           </div>
 
-          {/* Visual Split Bar */}
-          <div className="my-5">
-            <div className="flex h-4 w-full overflow-hidden rounded-full bg-slate-100">
-              <div
-                className="bg-blue-600 transition-all duration-500"
-                style={{ width: `${emailPct}%` }}
-                title={`Email: ${emailPct}%`}
-              />
-              <div
-                className="bg-[#0A66C2] transition-all duration-500"
-                style={{ width: `${liPct}%` }}
-                title={`LinkedIn: ${liPct}%`}
-              />
-            </div>
-            <div className="mt-2 flex items-center justify-between text-xs font-medium">
-              <span className="text-blue-700">Email · {emailPct}%</span>
-              <span className="text-[#0A66C2]">LinkedIn · {liPct}%</span>
-            </div>
+          <div className="my-4 flex items-center justify-center">
+            <SvgDonutChart
+              slices={channelPieSlices}
+              size={140}
+              strokeWidth={22}
+              centerValue={analytics.totalAll}
+              centerLabel="Active"
+            />
           </div>
 
           <div className="grid grid-cols-2 gap-3 text-xs">
-            <div className="rounded-2xl bg-blue-50/70 p-3.5">
+            <div className="rounded-2xl bg-blue-50/70 p-3">
               <div className="flex items-center gap-1.5 font-semibold text-blue-800">
                 <Mail className="h-3.5 w-3.5" /> Email
               </div>
-              <div className="mt-2 space-y-1 text-[11px] text-slate-600">
+              <div className="mt-1.5 space-y-0.5 text-[11px] text-slate-600">
                 <div className="flex justify-between">
                   <span>Total</span>
                   <strong className="text-slate-900">{analytics.emailCount}</strong>
@@ -372,21 +1006,19 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
                   <strong className="text-slate-900">{analytics.emailSent}</strong>
                 </div>
                 <div className="flex justify-between">
-                  <span>Replied</span>
-                  <strong className="text-slate-900">{analytics.emailReplied}</strong>
-                </div>
-                <div className="flex justify-between">
                   <span>Accepted</span>
-                  <strong className="text-emerald-700">{analytics.emailAccepted}</strong>
+                  <strong className="text-emerald-700">
+                    {analytics.emailAccepted}
+                  </strong>
                 </div>
               </div>
             </div>
 
-            <div className="rounded-2xl bg-sky-50/70 p-3.5">
+            <div className="rounded-2xl bg-sky-50/70 p-3">
               <div className="flex items-center gap-1.5 font-semibold text-[#0A66C2]">
                 <Linkedin className="h-3.5 w-3.5" /> LinkedIn
               </div>
-              <div className="mt-2 space-y-1 text-[11px] text-slate-600">
+              <div className="mt-1.5 space-y-0.5 text-[11px] text-slate-600">
                 <div className="flex justify-between">
                   <span>Total</span>
                   <strong className="text-slate-900">{analytics.liCount}</strong>
@@ -394,10 +1026,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
                 <div className="flex justify-between">
                   <span>Sent</span>
                   <strong className="text-slate-900">{analytics.liSent}</strong>
-                </div>
-                <div className="flex justify-between">
-                  <span>Replied</span>
-                  <strong className="text-slate-900">{analytics.liReplied}</strong>
                 </div>
                 <div className="flex justify-between">
                   <span>Accepted</span>
@@ -409,17 +1037,16 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
         </div>
       </div>
 
-      {/* Charts Row 2: 14-Day Activity + Demo App Performance */}
+      {/* Charts Row 3: 14-Day Column Bar Graph + Demo App Breakdown */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {/* 14-Day Activity Bar Chart */}
         <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-card">
           <div className="mb-4 flex items-center justify-between">
             <div>
               <h2 className="text-sm font-semibold text-slate-900">
-                14-Day Outreach Volume
+                Daily Outreach Columns (Bar Graph)
               </h2>
               <p className="text-xs text-slate-400">
-                Daily prospects logged across Email & LinkedIn
+                Stacked Email & LinkedIn volume over the last 14 days
               </p>
             </div>
             <div className="flex items-center gap-3 text-[11px] text-slate-500">
@@ -434,7 +1061,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
 
           <div className="flex h-44 items-end gap-1.5 pt-4">
             {analytics.dailyActivity.map((day) => {
-              const total = day.email + day.linkedin;
+              const total = day.total;
               const totalH = Math.round((total / analytics.maxDaily) * 100);
               const emailH = total > 0 ? Math.round((day.email / total) * 100) : 0;
               return (
@@ -474,11 +1101,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
           </div>
         </div>
 
-        {/* Demo App Breakdown */}
         <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-card">
           <div className="mb-4">
             <h2 className="text-sm font-semibold text-slate-900">
-              Demo App Breakdown
+              Demo App Breakdown (Bar Graph)
             </h2>
             <p className="text-xs text-slate-400">
               Volume and active pipeline value per demo app

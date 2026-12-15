@@ -404,7 +404,7 @@ export const App: React.FC = () => {
             onNotify={notify}
           />
         ) : activePage === "dashboard" ? (
-          <DashboardPage clients={clients} />
+          <DashboardPage clients={clients} batches={batches} />
         ) : activePage === "vault" ? (
           <VaultPage onNotify={notify} />
         ) : (
