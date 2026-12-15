@@ -61,23 +61,24 @@ const STATUS_BAR_COLORS: Record<ClientStatus, string> = {
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
   const analytics = useMemo(() => {
-    const emailList = clients.filter((c) => (c.channel || "email") === "email");
-    const liList = clients.filter((c) => c.channel === "linkedin");
+    const active = clients.filter((c) => !c.is_archived);
+    const emailList = active.filter((c) => (c.channel || "email") === "email");
+    const liList = active.filter((c) => c.channel === "linkedin");
 
-    const clientLogged = clients.filter((c) => c.status === "Client Logged").length;
-    const drafted = clients.filter((c) => c.status === "Drafted").length;
-    const scheduled = clients.filter((c) => c.status === "Scheduled").length;
-    const totalSent = clients.filter((c) => SENT_STATUSES.has(c.status)).length;
-    const totalReplied = clients.filter((c) => REPLIED_STATUSES.has(c.status)).length;
-    const accepted = clients.filter((c) => c.status === "Accepted").length;
-    const declined = clients.filter((c) => c.status === "Declined").length;
+    const clientLogged = active.filter((c) => c.status === "Client Logged").length;
+    const drafted = active.filter((c) => c.status === "Drafted").length;
+    const scheduled = active.filter((c) => c.status === "Scheduled").length;
+    const totalSent = active.filter((c) => SENT_STATUSES.has(c.status)).length;
+    const totalReplied = active.filter((c) => REPLIED_STATUSES.has(c.status)).length;
+    const accepted = active.filter((c) => c.status === "Accepted").length;
+    const declined = active.filter((c) => c.status === "Declined").length;
 
-    const totalPipeline = clients.reduce(
+    const totalPipeline = active.reduce(
       (sum, c) =>
         c.status !== "Declined" && c.deal_value_usd ? sum + c.deal_value_usd : sum,
       0
     );
-    const acceptedRevenue = clients.reduce(
+    const acceptedRevenue = active.reduce(
       (sum, c) =>
         c.status === "Accepted" && c.deal_value_usd ? sum + c.deal_value_usd : sum,
       0
@@ -89,13 +90,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
     // Status distribution
     const statusCounts = CLIENT_STATUS_OPTIONS.map((st) => ({
       status: st,
-      count: clients.filter((c) => c.status === st).length,
+      count: active.filter((c) => c.status === st).length,
     }));
     const maxStatusCount = Math.max(1, ...statusCounts.map((s) => s.count));
 
     // Demo app breakdown
     const demoApps = DEMO_APP_OPTIONS.map((app) => {
-      const matched = clients.filter((c) => c.demo_app_sent === app);
+      const matched = active.filter((c) => c.demo_app_sent === app);
       const val = matched.reduce(
         (s, c) => (c.status !== "Declined" && c.deal_value_usd ? s + c.deal_value_usd : s),
         0
@@ -129,7 +130,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
 
     // Action needed today
     const todayIso = getTodayIso();
-    const overdueList = clients
+    const overdueList = active
       .filter((c) => {
         const d = getDaysWithoutReply(c.date_sent, c.status);
         return d !== null && d >= 3;
@@ -139,12 +140,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ clients }) => {
           (getDaysWithoutReply(b.date_sent, b.status) ?? 0) -
           (getDaysWithoutReply(a.date_sent, a.status) ?? 0)
       );
-    const scheduledToday = clients.filter(
+    const scheduledToday = active.filter(
       (c) => c.status === "Scheduled" && c.scheduled_email_date === todayIso
     );
 
     return {
-      totalAll: clients.length,
+      totalAll: active.length,
       emailCount: emailList.length,
       liCount: liList.length,
       emailSent: emailList.filter((c) => SENT_STATUSES.has(c.status)).length,

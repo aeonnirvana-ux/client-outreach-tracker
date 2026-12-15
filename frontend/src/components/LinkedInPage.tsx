@@ -92,9 +92,9 @@ export const LinkedInPage: React.FC<LinkedInPageProps> = ({
   const uploadTargetIdRef = useRef<number | null>(null);
   const tableFileInputRef = useRef<HTMLInputElement>(null);
 
-  // LinkedIn-only clients (zero overlap with Email tabs)
+  // LinkedIn-only active (non-archived) clients (zero overlap with Email tabs)
   const linkedInClients = useMemo(
-    () => clients.filter((c) => c.channel === "linkedin"),
+    () => clients.filter((c) => !c.is_archived && c.channel === "linkedin"),
     [clients]
   );
 

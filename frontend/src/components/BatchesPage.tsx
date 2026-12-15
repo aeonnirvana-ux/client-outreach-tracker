@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  Archive,
   CalendarClock,
   CheckSquare,
   FolderInput,
@@ -98,7 +99,10 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
   const activeEmailClients = useMemo(
     () =>
       clients.filter(
-        (c) => (c.channel || "email") === "email" && c.status !== "Declined"
+        (c) =>
+          !c.is_archived &&
+          (c.channel || "email") === "email" &&
+          c.status !== "Declined"
       ),
     [clients]
   );
@@ -145,6 +149,20 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : "Failed to move client.",
+        "error"
+      );
+    }
+  };
+
+  const handleArchiveClient = async (client: ClientRecord) => {
+    try {
+      const updated = await updateClient(client.id, { is_archived: true });
+      onClientUpdated(updated);
+      setOpenRowMenuId(null);
+      onNotify(`Archived ${client.company_name}`, "success");
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Failed to archive client.",
         "error"
       );
     }
@@ -675,6 +693,15 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
                                   )}
                                 </div>
                               )}
+
+                              <button
+                                type="button"
+                                onClick={() => handleArchiveClient(client)}
+                                className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-amber-700 transition hover:bg-amber-50"
+                              >
+                                <Archive className="h-3.5 w-3.5" />
+                                Archive
+                              </button>
 
                               <button
                                 type="button"

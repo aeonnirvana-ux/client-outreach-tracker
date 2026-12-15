@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from "react";
 import {
+  Archive,
   ArrowUpDown,
   Ban,
   CalendarClock,
@@ -14,6 +15,7 @@ import {
   FileUp,
   FolderPlus,
   Layers,
+  Linkedin,
   MoreVertical,
   Pencil,
   Plus,
@@ -124,6 +126,7 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
   const [schedTimeDraft, setSchedTimeDraft] = useState<string>("09:00");
   const [showSheetsModal, setShowSheetsModal] = useState(false);
   const [showTabMenu, setShowTabMenu] = useState(false);
+  const [openRowMenuId, setOpenRowMenuId] = useState<number | null>(null);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
 
@@ -131,7 +134,10 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
   const tableFileInputRef = useRef<HTMLInputElement>(null);
 
   const emailClients = useMemo(
-    () => clients.filter((c) => (c.channel || "email") === "email"),
+    () =>
+      clients.filter(
+        (c) => !c.is_archived && (c.channel || "email") === "email"
+      ),
     [clients]
   );
 
@@ -324,6 +330,34 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : "Failed to update scheduled date.",
+        "error"
+      );
+    }
+  };
+
+  const handleArchiveClient = async (client: ClientRecord) => {
+    try {
+      const updated = await updateClient(client.id, { is_archived: true });
+      onClientUpdated(updated);
+      setOpenRowMenuId(null);
+      onNotify(`Archived ${client.company_name}`, "success");
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Failed to archive client.",
+        "error"
+      );
+    }
+  };
+
+  const handleMoveToLinkedIn = async (client: ClientRecord) => {
+    try {
+      const updated = await updateClient(client.id, { channel: "linkedin" });
+      onClientUpdated(updated);
+      setOpenRowMenuId(null);
+      onNotify(`Moved ${client.company_name} to LinkedIn Outreach`, "success");
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Failed to move client.",
         "error"
       );
     }
@@ -1182,25 +1216,72 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
                         )}
                       </td>
 
-                      {/* Quick Edit & Delete */}
+                      {/* Per-Client Three Vertical Dots (⋮) Actions Menu */}
                       <td className="whitespace-nowrap py-3.5 pl-3 pr-5 text-right align-top">
-                        <div className="inline-flex items-center gap-1">
+                        <div className="relative inline-block text-left">
                           <button
                             type="button"
-                            onClick={() => setEditingClient(client)}
-                            className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
-                            title="Quick Edit"
+                            onClick={() =>
+                              setOpenRowMenuId((prev) =>
+                                prev === client.id ? null : client.id
+                              )
+                            }
+                            className="rounded-xl p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-800"
+                            title="Client actions"
+                            aria-label={`Actions for ${client.company_name}`}
                           >
-                            <Pencil className="h-4 w-4" />
+                            <MoreVertical className="h-4 w-4" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(client)}
-                            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
-                            title="Delete"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+
+                          {openRowMenuId === client.id && (
+                            <>
+                              <div
+                                className="fixed inset-0 z-20"
+                                onClick={() => setOpenRowMenuId(null)}
+                              />
+                              <div className="absolute right-0 top-9 z-30 w-52 overflow-hidden rounded-2xl border border-slate-200 bg-white py-1.5 shadow-xl">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingClient(client);
+                                    setOpenRowMenuId(null);
+                                  }}
+                                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+                                >
+                                  <Pencil className="h-3.5 w-3.5 text-slate-500" />
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleMoveToLinkedIn(client)}
+                                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-[#0A66C2] transition hover:bg-sky-50"
+                                >
+                                  <Linkedin className="h-3.5 w-3.5" />
+                                  Move to LinkedIn Outreach
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleArchiveClient(client)}
+                                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-amber-700 transition hover:bg-amber-50"
+                                >
+                                  <Archive className="h-3.5 w-3.5" />
+                                  Archive
+                                </button>
+                                <div className="my-1 border-t border-slate-100" />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenRowMenuId(null);
+                                    handleDelete(client);
+                                  }}
+                                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-rose-600 transition hover:bg-rose-50"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  Delete
+                                </button>
+                              </div>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>

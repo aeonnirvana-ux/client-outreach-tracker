@@ -59,6 +59,8 @@ export interface ClientRecord {
   batch_name: string | null;
   channel: OutreachChannel;
   linkedin_url: string;
+  is_archived: boolean;
+  archived_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -83,6 +85,7 @@ export interface ClientCreatePayload {
   batch_id: number | null;
   channel?: OutreachChannel;
   linkedin_url?: string;
+  is_archived?: boolean;
 }
 
 export interface BatchRecord {

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Archive,
   BarChart3,
   CheckCircle2,
   FolderLock,
@@ -20,6 +21,7 @@ import { CreateEmailPage } from "./components/CreateEmailPage";
 import { LinkedInPage } from "./components/LinkedInPage";
 import { DashboardPage } from "./components/DashboardPage";
 import { VaultPage } from "./components/VaultPage";
+import { ArchivePage } from "./components/ArchivePage";
 import { CreateBatchModal } from "./components/CreateBatchModal";
 
 type ActivePage =
@@ -29,7 +31,8 @@ type ActivePage =
   | "email"
   | "linkedin"
   | "dashboard"
-  | "vault";
+  | "vault"
+  | "archive";
 
 interface ToastState {
   message: string;
@@ -159,11 +162,17 @@ export const App: React.FC = () => {
   }, [clients, notify]);
 
   const emailCount = useMemo(
-    () => clients.filter((c) => (c.channel || "email") === "email").length,
+    () =>
+      clients.filter((c) => !c.is_archived && (c.channel || "email") === "email")
+        .length,
     [clients]
   );
   const linkedInCount = useMemo(
-    () => clients.filter((c) => c.channel === "linkedin").length,
+    () => clients.filter((c) => !c.is_archived && c.channel === "linkedin").length,
+    [clients]
+  );
+  const archivedCount = useMemo(
+    () => clients.filter((c) => Boolean(c.is_archived)).length,
     [clients]
   );
 
@@ -246,6 +255,12 @@ export const App: React.FC = () => {
       id: "vault",
       label: "Vault",
       icon: <FolderLock className="h-3.5 w-3.5" />,
+    },
+    {
+      id: "archive",
+      label: "Archive",
+      icon: <Archive className="h-3.5 w-3.5" />,
+      badge: archivedCount,
     },
   ];
 
@@ -346,6 +361,7 @@ export const App: React.FC = () => {
             clients={clients}
             batches={batches}
             onClientUpdated={handleClientUpdated}
+            onClientDeleted={handleClientDeleted}
             onNotify={notify}
           />
         ) : activePage === "linkedin" ? (
@@ -359,8 +375,16 @@ export const App: React.FC = () => {
           />
         ) : activePage === "dashboard" ? (
           <DashboardPage clients={clients} />
-        ) : (
+        ) : activePage === "vault" ? (
           <VaultPage onNotify={notify} />
+        ) : (
+          <ArchivePage
+            clients={clients}
+            batches={batches}
+            onClientUpdated={handleClientUpdated}
+            onClientDeleted={handleClientDeleted}
+            onNotify={notify}
+          />
         )}
       </main>
 

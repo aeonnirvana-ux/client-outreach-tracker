@@ -1,19 +1,24 @@
 import React, { useMemo, useState } from "react";
 import {
   AlertCircle,
+  Archive,
   CalendarClock,
   ChevronDown,
   ChevronUp,
   ExternalLink,
   FileEdit,
+  Linkedin,
   Mail,
   MailPlus,
+  MoreVertical,
   Pencil,
   Search,
   Send,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 import { BatchRecord, ClientRecord, ClientStatus } from "../types";
+import { deleteClient, updateClient } from "../api";
 import {
   formatShortDate,
   formatTime12h,
@@ -26,6 +31,7 @@ interface CreateEmailPageProps {
   clients: ClientRecord[];
   batches: BatchRecord[];
   onClientUpdated: (updated: ClientRecord) => void;
+  onClientDeleted: (id: number) => void;
   onNotify: (message: string, type?: "success" | "error") => void;
 }
 
@@ -87,12 +93,14 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
   clients,
   batches,
   onClientUpdated,
+  onClientDeleted,
   onNotify,
 }) => {
   const [subTab, setSubTab] = useState<EmailSubTab>("not_created");
   const [search, setSearch] = useState("");
   const [batchFilter, setBatchFilter] = useState<string>("all");
   const [editingClient, setEditingClient] = useState<ClientRecord | null>(null);
+  const [openRowMenuId, setOpenRowMenuId] = useState<number | null>(null);
   const [showTemplate, setShowTemplate] = useState(false);
 
   const [subjectTemplate, setSubjectTemplate] = useState<string>(() => {
@@ -128,14 +136,61 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
     }
   };
 
-  // Only email-channel, non-declined clients belong in Create Email
+  // Only active (non-archived) email-channel, non-declined clients belong in Create Email
   const emailOnlyClients = useMemo(
     () =>
       clients.filter(
-        (c) => (c.channel || "email") === "email" && c.status !== "Declined"
+        (c) =>
+          !c.is_archived &&
+          (c.channel || "email") === "email" &&
+          c.status !== "Declined"
       ),
     [clients]
   );
+
+  const handleArchive = async (client: ClientRecord) => {
+    try {
+      const updated = await updateClient(client.id, { is_archived: true });
+      onClientUpdated(updated);
+      setOpenRowMenuId(null);
+      onNotify(`Archived ${client.company_name}`, "success");
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Failed to archive client.",
+        "error"
+      );
+    }
+  };
+
+  const handleMoveToLinkedIn = async (client: ClientRecord) => {
+    try {
+      const updated = await updateClient(client.id, { channel: "linkedin" });
+      onClientUpdated(updated);
+      setOpenRowMenuId(null);
+      onNotify(`Moved ${client.company_name} to LinkedIn Outreach`, "success");
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Failed to move client.",
+        "error"
+      );
+    }
+  };
+
+  const handleDelete = async (client: ClientRecord) => {
+    if (!window.confirm(`Delete ${client.company_name} (${client.client_name})?`))
+      return;
+    try {
+      await deleteClient(client.id);
+      onClientDeleted(client.id);
+      setOpenRowMenuId(null);
+      onNotify(`Deleted ${client.company_name}`, "success");
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Failed to delete client.",
+        "error"
+      );
+    }
+  };
 
   const tabBuckets = useMemo(() => {
     const notCreated: ClientRecord[] = [];
@@ -496,16 +551,6 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
                   </div>
 
                   <div className="flex shrink-0 items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setEditingClient(client)}
-                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
-                      title="Edit To / CC / BCC"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                      Edit
-                    </button>
-
                     <a
                       href={composeUrl}
                       target="_blank"
@@ -521,6 +566,70 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
                       <Mail className="h-3.5 w-3.5" />
                       {actionLabel}
                     </a>
+
+                    {/* Per-Client Three Vertical Dots (⋮) Menu */}
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenRowMenuId((prev) =>
+                            prev === client.id ? null : client.id
+                          )
+                        }
+                        className="rounded-xl border border-slate-200 bg-white p-2 text-slate-500 transition hover:bg-slate-50 hover:text-slate-900"
+                        title="Client actions"
+                        aria-label={`Actions for ${client.company_name}`}
+                      >
+                        <MoreVertical className="h-4 w-4" />
+                      </button>
+
+                      {openRowMenuId === client.id && (
+                        <>
+                          <div
+                            className="fixed inset-0 z-20"
+                            onClick={() => setOpenRowMenuId(null)}
+                          />
+                          <div className="absolute right-0 top-10 z-30 w-52 overflow-hidden rounded-2xl border border-slate-200 bg-white py-1.5 shadow-xl">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingClient(client);
+                                setOpenRowMenuId(null);
+                              }}
+                              className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+                            >
+                              <Pencil className="h-3.5 w-3.5 text-slate-500" />
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleMoveToLinkedIn(client)}
+                              className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-[#0A66C2] transition hover:bg-sky-50"
+                            >
+                              <Linkedin className="h-3.5 w-3.5" />
+                              Move to LinkedIn Outreach
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleArchive(client)}
+                              className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-amber-700 transition hover:bg-amber-50"
+                            >
+                              <Archive className="h-3.5 w-3.5" />
+                              Archive
+                            </button>
+                            <div className="my-1 border-t border-slate-100" />
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(client)}
+                              className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-rose-600 transition hover:bg-rose-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Delete
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
               );

@@ -603,6 +603,11 @@ def update_client(client_id: int, payload: ClientUpdate) -> dict[str, Any]:
         if key in updates and isinstance(updates[key], str):
             updates[key] = updates[key].strip()
 
+    if "is_archived" in updates:
+        is_arch = bool(updates["is_archived"])
+        updates["is_archived"] = 1 if is_arch else 0
+        updates["archived_at"] = _utc_now_iso() if is_arch else None
+
     updates["updated_at"] = _utc_now_iso()
     columns = ", ".join(f"{col} = ?" for col in updates.keys())
     values = list(updates.values()) + [client_id]

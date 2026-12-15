@@ -83,6 +83,7 @@ class ClientUpdate(BaseModel):
     batch_id: Optional[int] = None
     channel: Optional[OutreachChannel] = None
     linkedin_url: Optional[str] = Field(default=None, max_length=500)
+    is_archived: Optional[bool] = None
 
     @field_validator("scheduled_email_date", "scheduled_email_time", mode="before")
     @classmethod
@@ -121,6 +122,8 @@ class ClientOut(BaseModel):
     batch_name: Optional[str] = None
     channel: str = "email"
     linkedin_url: str = ""
+    is_archived: bool = False
+    archived_at: Optional[str] = None
     created_at: str
     updated_at: str
 

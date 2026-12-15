@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { CalendarClock, Save, X } from "lucide-react";
+import { CalendarClock, Linkedin, Mail, Save, X } from "lucide-react";
 import {
   BatchRecord,
   CLIENT_STATUS_OPTIONS,
@@ -7,6 +7,7 @@ import {
   ClientStatus,
   DEMO_APP_OPTIONS,
   DemoAppOption,
+  OutreachChannel,
   PAYMENT_STATUS_OPTIONS,
   PaymentStatus,
 } from "../types";
@@ -35,6 +36,7 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
   const [clientEmail, setClientEmail] = useState("");
   const [ccEmail, setCcEmail] = useState("");
   const [bccEmail, setBccEmail] = useState("");
+  const [channel, setChannel] = useState<OutreachChannel>("email");
   const [linkedinUrl, setLinkedinUrl] = useState("");
   const [demoAppSent, setDemoAppSent] = useState<DemoAppOption>("Northstar-HR");
   const [dateSent, setDateSent] = useState("");
@@ -60,6 +62,7 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
     setClientEmail(client.client_email);
     setCcEmail(client.cc_email || "");
     setBccEmail(client.bcc_email || "");
+    setChannel(client.channel || "email");
     setLinkedinUrl(client.linkedin_url || "");
     setDemoAppSent(client.demo_app_sent);
     setDateSent(client.date_sent);
@@ -114,6 +117,7 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
         client_email: clientEmail.trim(),
         cc_email: ccEmail.trim(),
         bcc_email: bccEmail.trim(),
+        channel,
         linkedin_url: linkedinUrl.trim(),
         demo_app_sent: demoAppSent,
         date_sent: isDueNow ? scheduledEmailDate : dateSent,
@@ -146,6 +150,31 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : "Failed to update client.",
+        "error"
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleMoveChannel = async (targetChannel: OutreachChannel) => {
+    setIsSaving(true);
+    try {
+      const updated = await updateClient(client.id, {
+        channel: targetChannel,
+        linkedin_url: linkedinUrl.trim(),
+      });
+      onSaved(updated);
+      onNotify(
+        targetChannel === "linkedin"
+          ? `Moved ${updated.company_name} to LinkedIn Outreach`
+          : `Moved ${updated.company_name} to Email Outreach`,
+        "success"
+      );
+      onClose();
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Failed to move client.",
         "error"
       );
     } finally {
@@ -187,6 +216,43 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
           onSubmit={handleSave}
           className="flex-1 space-y-5 overflow-y-auto px-6 py-5"
         >
+          {/* Channel Switch Banner: Move to LinkedIn Outreach / Email Outreach */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-sky-200/80 bg-sky-50/50 px-4 py-3">
+            <div className="flex items-center gap-2 text-xs font-medium text-slate-700">
+              {channel === "linkedin" ? (
+                <>
+                  <Linkedin className="h-4 w-4 text-[#0A66C2]" />
+                  <span>Currently in <strong>LinkedIn Outreach</strong></span>
+                </>
+              ) : (
+                <>
+                  <Mail className="h-4 w-4 text-blue-600" />
+                  <span>Currently in <strong>Email Outreach</strong></span>
+                </>
+              )}
+            </div>
+            {channel === "email" ? (
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => handleMoveChannel("linkedin")}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0A66C2] px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#004182] disabled:opacity-50"
+              >
+                <Linkedin className="h-3.5 w-3.5" />
+                Move to LinkedIn Outreach
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => handleMoveChannel("email")}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:opacity-50"
+              >
+                <Mail className="h-3.5 w-3.5" />
+                Move to Email Outreach
+              </button>
+            )}
+          </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="label-apple">Company Name *</label>
@@ -259,18 +325,19 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
             </div>
           </div>
 
-          {client.channel === "linkedin" && (
-            <div>
-              <label className="label-apple">LinkedIn Profile URL</label>
-              <input
-                type="url"
-                value={linkedinUrl}
-                onChange={(e) => setLinkedinUrl(e.target.value)}
-                placeholder="https://www.linkedin.com/in/..."
-                className="input-apple"
-              />
-            </div>
-          )}
+          <div>
+            <label className="label-apple">
+              LinkedIn Profile URL{" "}
+              <span className="font-normal text-slate-400">(for LinkedIn DM)</span>
+            </label>
+            <input
+              type="url"
+              value={linkedinUrl}
+              onChange={(e) => setLinkedinUrl(e.target.value)}
+              placeholder="https://www.linkedin.com/in/..."
+              className="input-apple"
+            />
+          </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>

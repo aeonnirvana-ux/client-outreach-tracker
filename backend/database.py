@@ -91,6 +91,8 @@ def init_db() -> None:
                 batch_id INTEGER,
                 channel TEXT NOT NULL DEFAULT 'email',
                 linkedin_url TEXT NOT NULL DEFAULT '',
+                is_archived INTEGER NOT NULL DEFAULT 0,
+                archived_at TEXT,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
@@ -219,6 +221,10 @@ def init_db() -> None:
             conn.execute("ALTER TABLE clients ADD COLUMN channel TEXT NOT NULL DEFAULT 'email'")
         if "linkedin_url" not in existing_cols:
             conn.execute("ALTER TABLE clients ADD COLUMN linkedin_url TEXT NOT NULL DEFAULT ''")
+        if "is_archived" not in existing_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0")
+        if "archived_at" not in existing_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN archived_at TEXT")
 
         # Move all unassigned existing clients into Batch 1
         conn.execute(
