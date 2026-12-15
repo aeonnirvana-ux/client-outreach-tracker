@@ -33,6 +33,7 @@ from schemas import (
     ClientOut,
     ClientUpdate,
     GmailSyncPayload,
+    VaultFolderLinkCreate,
     VaultFolderUpdate,
     VaultLinkCreate,
     VaultLinkUpdate,
@@ -804,8 +805,16 @@ def export_clients_sheets() -> Response:
 
 # ── Vault API (Profiles/Links + 9 Document Vault Cards, up to 15 PDFs / 100 MB each) ──
 
-MAX_VAULT_FILES_PER_FOLDER = 15
-MAX_VAULT_FILE_BYTES = 100 * 1024 * 1024  # 100 MB per PDF
+MAX_VAULT_FILES_PER_FOLDER = 30
+MAX_VAULT_FILE_BYTES = 100 * 1024 * 1024  # 100 MB per file
+
+ALLOWED_IMAGE_MIMES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
 
 
 def _delete_vault_file_disk(stored_filename: Optional[str]) -> None:
@@ -1088,19 +1097,42 @@ async def upload_vault_file(
         if int(count) >= MAX_VAULT_FILES_PER_FOLDER:
             raise HTTPException(
                 status_code=400,
-                detail=f"This vault card already has {MAX_VAULT_FILES_PER_FOLDER} PDFs (maximum).",
+                detail=f"This vault card already has {MAX_VAULT_FILES_PER_FOLDER} items (maximum).",
             )
 
-    original_name = file.filename or "document.pdf"
-    if not original_name.lower().endswith(".pdf") and file.content_type != "application/pdf":
-        raise HTTPException(status_code=400, detail="Only PDF files are supported.")
+    original_name = file.filename or "file"
+    ext = Path(original_name).suffix.lower()
+    content_type = (file.content_type or "").lower()
+
+    if ext == ".pdf" or content_type == "application/pdf":
+        item_type = "pdf"
+        mime_type = "application/pdf"
+        if not ext:
+            original_name = f"{original_name}.pdf"
+            ext = ".pdf"
+    elif ext in ALLOWED_IMAGE_MIMES or content_type.startswith("image/"):
+        item_type = "image"
+        if ext in ALLOWED_IMAGE_MIMES:
+            mime_type = ALLOWED_IMAGE_MIMES[ext]
+        else:
+            mime_type = content_type if content_type.startswith("image/") else "image/png"
+            ext = ".png"
+            if not Path(original_name).suffix:
+                original_name = f"{original_name}.png"
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Only PDFs and images (PNG, JPG, WEBP, GIF) are supported.",
+        )
 
     VAULT_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    safe_original = _sanitize_filename(original_name)
-    stored_name = f"v{folder_id}_{uuid.uuid4().hex[:10]}_{safe_original}"
+    safe_base = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(original_name).name).strip("._")[:100] or f"file{ext}"
+    if not safe_base.lower().endswith(ext):
+        safe_base = f"{safe_base}{ext}"
+    stored_name = f"v{folder_id}_{uuid.uuid4().hex[:10]}_{safe_base}"
     target_path = VAULT_UPLOAD_DIR / stored_name
 
-    # Stream file in 1 MB chunks to handle large PDFs cleanly up to 100 MB
+    # Stream file in 1 MB chunks to handle large files cleanly up to 100 MB
     total_bytes = 0
     first_chunk_checked = False
     try:
@@ -1111,7 +1143,7 @@ async def upload_vault_file(
                     break
                 if not first_chunk_checked:
                     first_chunk_checked = True
-                    if not chunk[:5].startswith(b"%PDF-"):
+                    if item_type == "pdf" and not chunk[:5].startswith(b"%PDF-"):
                         raise HTTPException(
                             status_code=400, detail="File is not a valid PDF document."
                         )
@@ -1119,7 +1151,7 @@ async def upload_vault_file(
                 if total_bytes > MAX_VAULT_FILE_BYTES:
                     raise HTTPException(
                         status_code=400,
-                        detail=f"PDF exceeds {MAX_VAULT_FILE_BYTES // (1024 * 1024)} MB limit.",
+                        detail=f"File exceeds {MAX_VAULT_FILE_BYTES // (1024 * 1024)} MB limit.",
                     )
                 out_f.write(chunk)
     except HTTPException:
@@ -1134,10 +1166,55 @@ async def upload_vault_file(
     with get_connection() as conn:
         cur = conn.execute(
             """
-            INSERT INTO vault_files (folder_id, stored_filename, original_name, file_size_bytes, uploaded_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO vault_files (
+                folder_id, stored_filename, original_name, file_size_bytes,
+                item_type, mime_type, link_url, uploaded_at
+            ) VALUES (?, ?, ?, ?, ?, ?, '', ?)
             """,
-            (folder_id, stored_name, original_name, total_bytes, now),
+            (folder_id, stored_name, original_name, total_bytes, item_type, mime_type, now),
+        )
+        file_id = cur.lastrowid
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM vault_files WHERE id = ?", (file_id,)
+        ).fetchone()
+    return row_to_dict(row)
+
+
+@app.post("/api/vault/folders/{folder_id}/links", status_code=201)
+def add_vault_folder_link(
+    folder_id: int, payload: VaultFolderLinkCreate
+) -> dict[str, Any]:
+    url = payload.url.strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="URL cannot be empty.")
+    if not re.match(r"^https?://", url, re.IGNORECASE):
+        url = f"https://{url}"
+    title = payload.title.strip() or url
+
+    with get_connection() as conn:
+        folder = conn.execute(
+            "SELECT id FROM vault_folders WHERE id = ?", (folder_id,)
+        ).fetchone()
+        if folder is None:
+            raise HTTPException(status_code=404, detail="Vault folder not found.")
+        count = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM vault_files WHERE folder_id = ?", (folder_id,)
+        ).fetchone()["cnt"]
+        if int(count) >= MAX_VAULT_FILES_PER_FOLDER:
+            raise HTTPException(
+                status_code=400,
+                detail=f"This vault card already has {MAX_VAULT_FILES_PER_FOLDER} items (maximum).",
+            )
+        now = _utc_now_iso()
+        cur = conn.execute(
+            """
+            INSERT INTO vault_files (
+                folder_id, stored_filename, original_name, file_size_bytes,
+                item_type, mime_type, link_url, uploaded_at
+            ) VALUES (?, '', ?, 0, 'link', 'text/uri-list', ?, ?)
+            """,
+            (folder_id, title, url, now),
         )
         file_id = cur.lastrowid
         conn.commit()
@@ -1156,13 +1233,16 @@ def get_vault_file(file_id: int, download: bool = Query(default=False)) -> FileR
     if row is None:
         raise HTTPException(status_code=404, detail="Vault file not found.")
     item = row_to_dict(row)
+    if not item.get("stored_filename"):
+        raise HTTPException(status_code=400, detail="This vault item is a link, not a file.")
     target_path = (VAULT_UPLOAD_DIR / item["stored_filename"]).resolve()
     if target_path.parent != VAULT_UPLOAD_DIR.resolve() or not target_path.exists():
-        raise HTTPException(status_code=404, detail="PDF file not found on disk.")
+        raise HTTPException(status_code=404, detail="File not found on disk.")
     disposition = "attachment" if download else "inline"
+    mime = item.get("mime_type") or "application/pdf"
     return FileResponse(
         path=target_path,
-        media_type="application/pdf",
+        media_type=mime,
         headers={"Content-Disposition": f'{disposition}; filename="{item["original_name"]}"'},
     )
 

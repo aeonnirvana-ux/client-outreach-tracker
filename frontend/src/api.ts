@@ -259,6 +259,20 @@ export async function uploadVaultFile(
   return res.json();
 }
 
+export async function addVaultFolderLink(
+  folderId: number,
+  url: string,
+  title: string = ""
+): Promise<VaultFile> {
+  const res = await fetch(`/api/vault/folders/${folderId}/links`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url, title }),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
 export async function deleteVaultFile(fileId: number): Promise<void> {
   const res = await fetch(`/api/vault/files/${fileId}`, { method: "DELETE" });
   if (!res.ok) throw new Error(await parseError(res));

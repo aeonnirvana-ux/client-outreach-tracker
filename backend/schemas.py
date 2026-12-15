@@ -192,3 +192,8 @@ class VaultLinkUpdate(BaseModel):
 class VaultFolderUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     description: Optional[str] = Field(default=None, max_length=300)
+
+
+class VaultFolderLinkCreate(BaseModel):
+    url: str = Field(..., min_length=1, max_length=2000)
+    title: str = Field(default="", max_length=200)

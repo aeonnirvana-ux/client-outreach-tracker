@@ -114,6 +114,9 @@ export interface VaultFile {
   stored_filename: string;
   original_name: string;
   file_size_bytes: number;
+  item_type: "pdf" | "image" | "link";
+  mime_type: string;
+  link_url: string;
   uploaded_at: string;
 }
 

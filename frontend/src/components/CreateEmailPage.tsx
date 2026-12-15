@@ -239,6 +239,26 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
     });
   }, [tabBuckets, subTab, search, batchFilter]);
 
+  const visibleMissingEmails = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return tabBuckets.missingEmail.filter((client) => {
+      if (batchFilter !== "all" && String(client.batch_id) !== batchFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        client.company_name.toLowerCase().includes(q) ||
+        client.client_name.toLowerCase().includes(q) ||
+        client.client_email.toLowerCase().includes(q)
+      );
+    });
+  }, [tabBuckets.missingEmail, batchFilter, search]);
+
+  const activeBatchLabel =
+    batchFilter === "all"
+      ? "All Batches"
+      : batches.find((b) => String(b.id) === batchFilter)?.name || "Selected Batch";
+
   const draftsUrl = `https://mail.google.com/mail/?authuser=${encodeURIComponent(
     GMAIL_ACCOUNT
   )}#drafts`;
@@ -638,29 +658,36 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
         )}
       </div>
 
-      {/* Missing Email Section */}
-      {tabBuckets.missingEmail.length > 0 && (
+      {/* Missing Email Section — respects selected Batch filter */}
+      {visibleMissingEmails.length > 0 && (
         <div className="overflow-hidden rounded-2xl border border-amber-200/80 bg-amber-50/40">
           <div className="flex items-center justify-between border-b border-amber-200/60 px-5 py-3">
             <div className="flex items-center gap-2 text-xs font-semibold text-amber-800">
               <AlertCircle className="h-4 w-4 text-amber-600" />
-              Missing or Invalid Email ({tabBuckets.missingEmail.length})
+              Missing or Invalid Email
+              {batchFilter !== "all" ? ` in ${activeBatchLabel}` : ""} (
+              {visibleMissingEmails.length})
             </div>
             <span className="text-[11px] text-amber-700/80">
               Add an email to enable 1-click Gmail compose
             </span>
           </div>
           <div className="divide-y divide-amber-200/40">
-            {tabBuckets.missingEmail.map((client) => (
+            {visibleMissingEmails.map((client) => (
               <div
                 key={client.id}
                 className="flex items-center justify-between gap-3 px-5 py-2.5 text-xs"
               >
-                <div>
+                <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-semibold text-slate-800">
                     {client.company_name}
-                  </span>{" "}
+                  </span>
                   <span className="text-slate-500">· {client.client_name}</span>
+                  {batchFilter === "all" && client.batch_name && (
+                    <span className="rounded bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 ring-1 ring-amber-200">
+                      {client.batch_name}
+                    </span>
+                  )}
                 </div>
                 <button
                   type="button"

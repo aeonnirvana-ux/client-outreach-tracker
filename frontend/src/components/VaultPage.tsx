@@ -8,7 +8,9 @@ import {
   FileText,
   FolderLock,
   Globe,
+  Image as ImageIcon,
   ImagePlus,
+  Link2,
   Linkedin,
   Mail,
   Pencil,
@@ -28,6 +30,7 @@ import {
   VaultLinkCategory,
 } from "../types";
 import {
+  addVaultFolderLink,
   createVaultLink,
   deleteVaultFile,
   deleteVaultLink,
@@ -102,6 +105,9 @@ export const VaultPage: React.FC<VaultPageProps> = ({ onNotify }) => {
   const [folderDescDraft, setFolderDescDraft] = useState("");
   const [isUploading, setIsUploading] = useState(false);
   const [previewFile, setPreviewFile] = useState<VaultFile | null>(null);
+  const [folderLinkUrl, setFolderLinkUrl] = useState("");
+  const [folderLinkTitle, setFolderLinkTitle] = useState("");
+  const [copiedFileId, setCopiedFileId] = useState<number | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -268,59 +274,148 @@ export const VaultPage: React.FC<VaultPageProps> = ({ onNotify }) => {
     }
   };
 
-  const handleUploadFiles = async (files: FileList | null) => {
-    if (!files || !activeFolder || !vault) return;
-    const maxFiles = vault.max_files_per_folder;
-    const remaining = maxFiles - activeFolder.files.length;
-    if (remaining <= 0) {
-      onNotify(`This vault is full (${maxFiles} PDFs max).`, "error");
-      return;
-    }
+  const handleUploadFiles = useCallback(
+    async (files: FileList | File[] | null) => {
+      if (!files || !activeFolder || !vault) return;
+      const maxFiles = vault.max_files_per_folder;
+      const remaining = maxFiles - activeFolder.files.length;
+      if (remaining <= 0) {
+        onNotify(`This vault is full (${maxFiles} items max).`, "error");
+        return;
+      }
 
-    const list = Array.from(files).slice(0, remaining);
-    setIsUploading(true);
-    let uploadedCount = 0;
-    try {
-      for (const file of list) {
-        if (
-          file.type !== "application/pdf" &&
-          !file.name.toLowerCase().endsWith(".pdf")
-        ) {
-          onNotify(`Skipped "${file.name}" — only PDFs allowed.`, "error");
-          continue;
+      const list = Array.from(files).slice(0, remaining);
+      setIsUploading(true);
+      let uploadedCount = 0;
+      try {
+        for (const file of list) {
+          const isPdf =
+            file.type === "application/pdf" ||
+            file.name.toLowerCase().endsWith(".pdf");
+          const isImg =
+            file.type.startsWith("image/") ||
+            /\.(png|jpe?g|webp|gif)$/i.test(file.name);
+          if (!isPdf && !isImg) {
+            onNotify(
+              `Skipped "${file.name}" — only PDFs and images are supported.`,
+              "error"
+            );
+            continue;
+          }
+          const uploaded = await uploadVaultFile(activeFolder.id, file);
+          uploadedCount += 1;
+          setVault((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  folders: prev.folders.map((f) =>
+                    f.id === activeFolder.id
+                      ? { ...f, files: [uploaded, ...f.files] }
+                      : f
+                  ),
+                }
+              : prev
+          );
         }
-        const uploaded = await uploadVaultFile(activeFolder.id, file);
-        uploadedCount += 1;
+        if (uploadedCount > 0) {
+          onNotify(
+            `Uploaded ${uploadedCount} file${uploadedCount > 1 ? "s" : ""} to ${
+              activeFolder.name
+            }`,
+            "success"
+          );
+        }
+      } catch (err) {
+        onNotify(
+          err instanceof Error ? err.message : "Failed to upload file.",
+          "error"
+        );
+      } finally {
+        setIsUploading(false);
+      }
+    },
+    [activeFolder, vault, onNotify]
+  );
+
+  const handleAddFolderLink = useCallback(
+    async (urlRaw: string, titleRaw: string = "") => {
+      if (!activeFolder || !urlRaw.trim()) return;
+      setIsUploading(true);
+      try {
+        const created = await addVaultFolderLink(
+          activeFolder.id,
+          urlRaw.trim(),
+          titleRaw.trim()
+        );
         setVault((prev) =>
           prev
             ? {
                 ...prev,
                 folders: prev.folders.map((f) =>
                   f.id === activeFolder.id
-                    ? { ...f, files: [uploaded, ...f.files] }
+                    ? { ...f, files: [created, ...f.files] }
                     : f
                 ),
               }
             : prev
         );
-      }
-      if (uploadedCount > 0) {
+        setFolderLinkUrl("");
+        setFolderLinkTitle("");
+        onNotify(`Saved link to ${activeFolder.name}`, "success");
+      } catch (err) {
         onNotify(
-          `Uploaded ${uploadedCount} PDF${uploadedCount > 1 ? "s" : ""} to ${
-            activeFolder.name
-          }`,
-          "success"
+          err instanceof Error ? err.message : "Failed to add link.",
+          "error"
         );
+      } finally {
+        setIsUploading(false);
       }
-    } catch (err) {
-      onNotify(
-        err instanceof Error ? err.message : "Failed to upload PDF.",
-        "error"
-      );
-    } finally {
-      setIsUploading(false);
-    }
-  };
+    },
+    [activeFolder, onNotify]
+  );
+
+  // Global Ctrl+V Paste listener while a Vault folder modal is open (pastes images/screenshots OR links!)
+  useEffect(() => {
+    if (!activeFolder) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInputFocused =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
+
+      const dt = e.clipboardData;
+      if (!dt) return;
+
+      // 1. Pasted image/file (works even if focused inside inputs)
+      const pastedFiles: File[] = [];
+      for (let i = 0; i < dt.items.length; i++) {
+        const item = dt.items[i];
+        if (item.kind === "file") {
+          const f = item.getAsFile();
+          if (f) pastedFiles.push(f);
+        }
+      }
+      if (pastedFiles.length > 0) {
+        e.preventDefault();
+        handleUploadFiles(pastedFiles);
+        return;
+      }
+
+      // 2. Pasted URL text (only intercept if not typing into an input field)
+      if (!isInputFocused) {
+        const text = dt.getData("text/plain").trim();
+        if (/^https?:\/\/\S+$/i.test(text)) {
+          e.preventDefault();
+          handleAddFolderLink(text);
+        }
+      }
+    };
+
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [activeFolder, handleUploadFiles, handleAddFolderLink]);
 
   const handleDeleteFile = async (folderId: number, file: VaultFile) => {
     if (!window.confirm(`Delete "${file.original_name}" from this vault?`))
@@ -630,10 +725,10 @@ export const VaultPage: React.FC<VaultPageProps> = ({ onNotify }) => {
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-            Document Vaults (9 Renamable Cards · Up to {vault.max_files_per_folder} PDFs Each)
+            Universal Vaults (9 Renamable Cards · PDFs, Images & Links)
           </h2>
           <span className="text-xs text-slate-400">
-            Click any card to upload, preview, or download PDFs
+            Drag & drop, upload, or Ctrl+V paste into any card
           </span>
         </div>
 
@@ -688,10 +783,10 @@ export const VaultPage: React.FC<VaultPageProps> = ({ onNotify }) => {
                 <div className="mt-4 space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-slate-600">
-                      {count} / {vault.max_files_per_folder} PDFs
+                      {count} / {vault.max_files_per_folder} items
                     </span>
                     <span className="text-[11px] text-slate-400">
-                      {totalSize > 0 ? formatBytes(totalSize) : "Empty"}
+                      {totalSize > 0 ? formatBytes(totalSize) : count > 0 ? "Links" : "Empty"}
                     </span>
                   </div>
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
@@ -702,7 +797,7 @@ export const VaultPage: React.FC<VaultPageProps> = ({ onNotify }) => {
                   </div>
                 </div>
 
-                {/* Preview of first 2 files */}
+                {/* Preview of first 2 items */}
                 {count > 0 && (
                   <div className="mt-3 space-y-1 border-t border-slate-100 pt-2.5">
                     {folder.files.slice(0, 2).map((f) => (
@@ -710,13 +805,19 @@ export const VaultPage: React.FC<VaultPageProps> = ({ onNotify }) => {
                         key={f.id}
                         className="flex items-center gap-1.5 truncate text-[11px] text-slate-500"
                       >
-                        <FileText className="h-3 w-3 shrink-0 text-blue-500" />
+                        {f.item_type === "image" ? (
+                          <ImageIcon className="h-3 w-3 shrink-0 text-emerald-500" />
+                        ) : f.item_type === "link" ? (
+                          <Link2 className="h-3 w-3 shrink-0 text-violet-500" />
+                        ) : (
+                          <FileText className="h-3 w-3 shrink-0 text-blue-500" />
+                        )}
                         <span className="truncate">{f.original_name}</span>
                       </div>
                     ))}
                     {count > 2 && (
                       <div className="text-[11px] font-medium text-blue-600">
-                        +{count - 2} more PDF{count - 2 > 1 ? "s" : ""}
+                        +{count - 2} more item{count - 2 > 1 ? "s" : ""}
                       </div>
                     )}
                   </div>
@@ -952,7 +1053,7 @@ export const VaultPage: React.FC<VaultPageProps> = ({ onNotify }) => {
                     {activeFolder.name}
                   </h3>
                   <p className="text-xs text-slate-500">
-                    {activeFolder.files.length} / {vault.max_files_per_folder} PDFs · Up to{" "}
+                    {activeFolder.files.length} / {vault.max_files_per_folder} items (PDFs, Images & Links) · Up to{" "}
                     {vault.max_file_size_mb} MB per file
                   </p>
                 </div>
@@ -967,7 +1068,7 @@ export const VaultPage: React.FC<VaultPageProps> = ({ onNotify }) => {
             </div>
 
             <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
-              {/* Dropzone */}
+              {/* Dropzone: PDFs + Images + Ctrl+V Paste */}
               <div
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => {
@@ -975,13 +1076,13 @@ export const VaultPage: React.FC<VaultPageProps> = ({ onNotify }) => {
                   handleUploadFiles(e.dataTransfer.files);
                 }}
                 onClick={() => fileInputRef.current?.click()}
-                className="cursor-pointer rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/70 p-6 text-center transition hover:border-blue-400 hover:bg-blue-50/40"
+                className="cursor-pointer rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/70 p-5 text-center transition hover:border-blue-400 hover:bg-blue-50/40"
               >
                 <input
                   ref={fileInputRef}
                   type="file"
                   multiple
-                  accept=".pdf,application/pdf"
+                  accept=".pdf,application/pdf,image/*"
                   className="hidden"
                   onChange={(e) => {
                     handleUploadFiles(e.target.files);
@@ -993,69 +1094,157 @@ export const VaultPage: React.FC<VaultPageProps> = ({ onNotify }) => {
                 </div>
                 <p className="text-sm font-medium text-slate-700">
                   {isUploading
-                    ? "Uploading PDF(s)..."
-                    : "Drag & drop PDFs here, or click to browse"}
+                    ? "Uploading..."
+                    : "Drag & drop PDFs or images, click to browse, or press Ctrl+V to paste"}
                 </p>
                 <p className="mt-0.5 text-xs text-slate-400">
-                  Supports multiple PDFs at once · Up to {vault.max_file_size_mb} MB per file ·{" "}
+                  Supports PDFs, screenshots/images (up to {vault.max_file_size_mb} MB), and pasted links ·{" "}
                   {vault.max_files_per_folder - activeFolder.files.length} slot(s) left
                 </p>
               </div>
 
-              {/* Files List */}
+              {/* Inline Add Link Bar */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleAddFolderLink(folderLinkUrl, folderLinkTitle);
+                }}
+                className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200/80 bg-slate-50/60 p-3"
+              >
+                <Link2 className="ml-1 h-4 w-4 shrink-0 text-violet-600" />
+                <input
+                  type="text"
+                  value={folderLinkTitle}
+                  onChange={(e) => setFolderLinkTitle(e.target.value)}
+                  placeholder="Link title (optional)"
+                  className="w-36 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 placeholder-slate-400 focus:border-blue-500 focus:outline-none sm:w-44"
+                />
+                <input
+                  type="text"
+                  required
+                  value={folderLinkUrl}
+                  onChange={(e) => setFolderLinkUrl(e.target.value)}
+                  placeholder="Paste any URL (https://...)"
+                  className="min-w-[180px] flex-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 placeholder-slate-400 focus:border-blue-500 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={isUploading || !folderLinkUrl.trim()}
+                  className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-violet-700 disabled:opacity-50"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add Link
+                </button>
+              </form>
+
+              {/* Items List (PDFs, Images, Links) */}
               {activeFolder.files.length === 0 ? (
                 <p className="py-6 text-center text-xs text-slate-400">
-                  No PDFs stored in {activeFolder.name} yet.
+                  No PDFs, images, or links stored in {activeFolder.name} yet.
                 </p>
               ) : (
                 <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200/80">
-                  {activeFolder.files.map((file) => (
-                    <div
-                      key={file.id}
-                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-slate-50/80"
-                    >
-                      <div className="flex min-w-0 flex-1 items-center gap-3">
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
-                          <FileText className="h-4 w-4" />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium text-slate-900">
-                            {file.original_name}
-                          </p>
-                          <p className="text-[11px] text-slate-400">
-                            {formatBytes(file.file_size_bytes)} · Uploaded{" "}
-                            {file.uploaded_at.slice(0, 10)}
-                          </p>
-                        </div>
-                      </div>
+                  {activeFolder.files.map((file) => {
+                    const isImage = file.item_type === "image";
+                    const isLink = file.item_type === "link";
+                    return (
+                      <div
+                        key={file.id}
+                        className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-slate-50/80"
+                      >
+                        <div className="flex min-w-0 flex-1 items-center gap-3">
+                          {isImage ? (
+                            <img
+                              src={getVaultFilePreviewUrl(file.id)}
+                              alt={file.original_name}
+                              onClick={() => setPreviewFile(file)}
+                              className="h-11 w-11 shrink-0 cursor-pointer rounded-xl object-cover ring-1 ring-slate-200"
+                            />
+                          ) : isLink ? (
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-600">
+                              <Link2 className="h-4 w-4" />
+                            </div>
+                          ) : (
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+                              <FileText className="h-4 w-4" />
+                            </div>
+                          )}
 
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setPreviewFile(file)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                          Preview
-                        </button>
-                        <a
-                          href={getVaultFileDownloadUrl(file.id)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                          Download
-                        </a>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteFile(activeFolder.id, file)}
-                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                          title="Delete PDF"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium text-slate-900">
+                              {file.original_name}
+                            </p>
+                            <p className="truncate text-[11px] text-slate-400">
+                              {isLink
+                                ? file.link_url
+                                : `${formatBytes(file.file_size_bytes)} · ${
+                                    isImage ? "Image" : "PDF"
+                                  } · ${file.uploaded_at.slice(0, 10)}`}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          {isLink ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await navigator.clipboard.writeText(file.link_url);
+                                  setCopiedFileId(file.id);
+                                  onNotify("Copied link", "success");
+                                  window.setTimeout(() => setCopiedFileId(null), 2000);
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                              >
+                                {copiedFileId === file.id ? (
+                                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                                ) : (
+                                  <Copy className="h-3.5 w-3.5" />
+                                )}
+                                Copy
+                              </button>
+                              <a
+                                href={file.link_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg bg-violet-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-violet-700"
+                              >
+                                Open
+                                <ExternalLink className="h-3.5 w-3.5" />
+                              </a>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setPreviewFile(file)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                                Preview
+                              </button>
+                              <a
+                                href={getVaultFileDownloadUrl(file.id)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                Download
+                              </a>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteFile(activeFolder.id, file)}
+                            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                            title="Delete item"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1099,12 +1288,20 @@ export const VaultPage: React.FC<VaultPageProps> = ({ onNotify }) => {
                 </button>
               </div>
             </div>
-            <div className="flex-1 bg-slate-100">
-              <iframe
-                src={getVaultFilePreviewUrl(previewFile.id)}
-                title={previewFile.original_name}
-                className="h-full w-full border-0"
-              />
+            <div className="flex flex-1 items-center justify-center overflow-auto bg-slate-100">
+              {previewFile.item_type === "image" ? (
+                <img
+                  src={getVaultFilePreviewUrl(previewFile.id)}
+                  alt={previewFile.original_name}
+                  className="max-h-full max-w-full object-contain p-4"
+                />
+              ) : (
+                <iframe
+                  src={getVaultFilePreviewUrl(previewFile.id)}
+                  title={previewFile.original_name}
+                  className="h-full w-full border-0"
+                />
+              )}
             </div>
           </div>
         </div>

@@ -162,19 +162,32 @@ def init_db() -> None:
                     (slot, f"Vault {slot}", now),
                 )
 
-        # 5. Vault Files table (up to 15 PDFs per folder, large file support)
+        # 5. Vault Files table (PDFs, images, and links per folder)
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS vault_files (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 folder_id INTEGER NOT NULL,
-                stored_filename TEXT NOT NULL,
+                stored_filename TEXT NOT NULL DEFAULT '',
                 original_name TEXT NOT NULL,
                 file_size_bytes INTEGER NOT NULL DEFAULT 0,
+                item_type TEXT NOT NULL DEFAULT 'pdf',
+                mime_type TEXT NOT NULL DEFAULT 'application/pdf',
+                link_url TEXT NOT NULL DEFAULT '',
                 uploaded_at TEXT NOT NULL
             )
             """
         )
+        vf_cols = {
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(vault_files)").fetchall()
+        }
+        if "item_type" not in vf_cols:
+            conn.execute("ALTER TABLE vault_files ADD COLUMN item_type TEXT NOT NULL DEFAULT 'pdf'")
+        if "mime_type" not in vf_cols:
+            conn.execute("ALTER TABLE vault_files ADD COLUMN mime_type TEXT NOT NULL DEFAULT 'application/pdf'")
+        if "link_url" not in vf_cols:
+            conn.execute("ALTER TABLE vault_files ADD COLUMN link_url TEXT NOT NULL DEFAULT ''")
 
         # 6. App settings table (stores persistent Gmail sync token & last sync info)
         conn.execute(
