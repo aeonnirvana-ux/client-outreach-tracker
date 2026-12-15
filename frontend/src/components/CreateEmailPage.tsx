@@ -13,6 +13,7 @@ import {
   MoreVertical,
   Pencil,
   Repeat,
+  Save,
   Search,
   Send,
   Sparkles,
@@ -108,17 +109,18 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
   const [openRowMenuId, setOpenRowMenuId] = useState<number | null>(null);
   const [showTemplate, setShowTemplate] = useState(false);
 
-  // Follow-up compose modal state
+  // Unified Email / Follow-up compose modal state
+  // mode: "email" for regular Create Email tabs, "primary" | "secondary" for Follow-Up Studio
   const [composeTarget, setComposeTarget] = useState<{
     client: ClientRecord;
-    stage: Exclude<FollowupStage, "">;
+    mode: "email" | Exclude<FollowupStage, "">;
   } | null>(null);
   const [composeTo, setComposeTo] = useState("");
   const [composeCc, setComposeCc] = useState("");
   const [composeBcc, setComposeBcc] = useState("");
   const [composeSubject, setComposeSubject] = useState("");
   const [composeBody, setComposeBody] = useState("");
-  const [isCreatingDraft, setIsCreatingDraft] = useState(false);
+  const [isSavingDraft, setIsSavingDraft] = useState(false);
 
   // Inline follow-up schedule state
   const [schedulingFuId, setSchedulingFuId] = useState<number | null>(null);
@@ -258,15 +260,33 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
       ? "All Batches"
       : batches.find((b) => String(b.id) === batchFilter)?.name || "Selected Batch";
 
+  const openEmailComposer = (client: ClientRecord) => {
+    setComposeTarget({ client, mode: "email" });
+    setComposeTo(client.client_email || "");
+    setComposeCc(client.cc_email || "");
+    setComposeBcc(client.bcc_email || "");
+    // Prefer permanently saved in-app draft; fall back to optional template
+    setComposeSubject(
+      client.email_draft_subject ||
+        applyTemplate(subjectTemplate.trim(), client)
+    );
+    setComposeBody(
+      client.email_draft_body || applyTemplate(bodyTemplate.trim(), client)
+    );
+  };
+
   const openFollowUpComposer = (
     client: ClientRecord,
     stage: Exclude<FollowupStage, "">
   ) => {
-    setComposeTarget({ client, stage });
+    setComposeTarget({ client, mode: stage });
     setComposeTo(client.client_email || "");
     setComposeCc(client.cc_email || "");
     setComposeBcc(client.bcc_email || "");
-    if (stage === "primary") {
+    if (client.followup_draft_subject || client.followup_draft_body) {
+      setComposeSubject(client.followup_draft_subject || "");
+      setComposeBody(client.followup_draft_body || "");
+    } else if (stage === "primary") {
       setComposeSubject(
         `Quick follow-up — ${client.demo_app_sent} for ${client.company_name}`
       );
@@ -283,18 +303,81 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
     }
   };
 
-  const handleCreateFollowUpDraft = async (e: React.FormEvent) => {
+  const handleSaveDraftOnly = async () => {
+    if (!composeTarget) return;
+    const { client, mode } = composeTarget;
+    setIsSavingDraft(true);
+    try {
+      const payload =
+        mode === "email"
+          ? {
+              client_email: composeTo.trim(),
+              cc_email: composeCc.trim(),
+              bcc_email: composeBcc.trim(),
+              email_draft_subject: composeSubject,
+              email_draft_body: composeBody,
+            }
+          : {
+              client_email: composeTo.trim(),
+              cc_email: composeCc.trim(),
+              bcc_email: composeBcc.trim(),
+              followup_stage: mode,
+              followup_status: (client.followup_status || "Drafted") as
+                | "Drafted"
+                | "Scheduled"
+                | "Sent",
+              followup_draft_subject: composeSubject,
+              followup_draft_body: composeBody,
+            };
+
+      const updated = await updateClient(client.id, payload);
+      onClientUpdated(updated);
+      onNotify(
+        `Saved draft in app for ${client.company_name} — ready whenever you need it`,
+        "success"
+      );
+      setComposeTarget(null);
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Failed to save draft.",
+        "error"
+      );
+    } finally {
+      setIsSavingDraft(false);
+    }
+  };
+
+  const handleCreateGmailDraft = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!composeTarget) return;
-    const { client, stage } = composeTarget;
-    setIsCreatingDraft(true);
+    const { client, mode } = composeTarget;
+    setIsSavingDraft(true);
     try {
-      const updated = await updateClient(client.id, {
-        followup_stage: stage,
-        followup_status: "Drafted",
-        followup_scheduled_date: null,
-        followup_scheduled_time: null,
-      });
+      const payload =
+        mode === "email"
+          ? {
+              client_email: composeTo.trim(),
+              cc_email: composeCc.trim(),
+              bcc_email: composeBcc.trim(),
+              email_draft_subject: composeSubject,
+              email_draft_body: composeBody,
+              ...(client.status === "Client Logged"
+                ? { status: "Drafted" as ClientStatus }
+                : {}),
+            }
+          : {
+              client_email: composeTo.trim(),
+              cc_email: composeCc.trim(),
+              bcc_email: composeBcc.trim(),
+              followup_stage: mode,
+              followup_status: "Drafted" as const,
+              followup_scheduled_date: null,
+              followup_scheduled_time: null,
+              followup_draft_subject: composeSubject,
+              followup_draft_body: composeBody,
+            };
+
+      const updated = await updateClient(client.id, payload);
       onClientUpdated(updated);
 
       const url = buildGmailComposeUrl({
@@ -307,19 +390,19 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
       window.open(url, "_blank", "noopener,noreferrer");
 
       onNotify(
-        `${stage === "primary" ? "Primary" : "Secondary"} follow-up drafted for ${
-          client.company_name
-        } — opened in Gmail Drafts`,
+        mode === "email"
+          ? `Saved & opened Gmail draft for ${client.company_name}`
+          : `${mode === "primary" ? "Primary" : "Secondary"} follow-up saved & opened in Gmail Drafts`,
         "success"
       );
       setComposeTarget(null);
     } catch (err) {
       onNotify(
-        err instanceof Error ? err.message : "Failed to save follow-up draft.",
+        err instanceof Error ? err.message : "Failed to create Gmail draft.",
         "error"
       );
     } finally {
-      setIsCreatingDraft(false);
+      setIsSavingDraft(false);
     }
   };
 
@@ -705,13 +788,10 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
           <div className="divide-y divide-slate-100">
             {visibleClients.map((client) => {
               const fuBadge = getFollowupBadgeMeta(client);
-              const regularComposeUrl = buildGmailComposeUrl({
-                to: client.client_email,
-                cc: client.cc_email,
-                bcc: client.bcc_email,
-                subject: applyTemplate(subjectTemplate.trim(), client),
-                body: applyTemplate(bodyTemplate.trim(), client),
-              });
+              const hasSavedEmailDraft = Boolean(
+                (client.email_draft_subject || "").trim() ||
+                  (client.email_draft_body || "").trim()
+              );
 
               return (
                 <div
@@ -752,6 +832,19 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
                           <Repeat className="h-3 w-3" />
                           {fuBadge.label}
                           {fuBadge.sublabel ? ` · ${fuBadge.sublabel}` : ""}
+                        </span>
+                      )}
+                      {subTab !== "follow_ups" && hasSavedEmailDraft && (
+                        <span
+                          className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 ring-1 ring-inset ring-blue-600/20"
+                          title={
+                            client.email_draft_subject
+                              ? `Saved subject: ${client.email_draft_subject}`
+                              : "Saved draft in app"
+                          }
+                        >
+                          <Save className="h-3 w-3" />
+                          Draft Saved in App
                         </span>
                       )}
                       {client.status === "Scheduled" &&
@@ -875,25 +968,22 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
                         </button>
                       </>
                     ) : (
-                      <a
-                        href={regularComposeUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        onClick={() =>
-                          onNotify(
-                            `Opened Gmail draft for ${client.company_name}`,
-                            "success"
-                          )
-                        }
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-600 active:scale-[0.99]"
+                      <button
+                        type="button"
+                        onClick={() => openEmailComposer(client)}
+                        className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition active:scale-[0.99] ${
+                          hasSavedEmailDraft
+                            ? "bg-blue-600 hover:bg-blue-700"
+                            : "bg-slate-900 hover:bg-blue-600"
+                        }`}
                       >
                         <Mail className="h-3.5 w-3.5" />
-                        {subTab === "already_sent"
-                          ? "Follow-Up Email"
-                          : subTab === "created_scheduled"
-                          ? "Open Compose"
+                        {hasSavedEmailDraft
+                          ? "Open Saved Draft"
+                          : subTab === "already_sent"
+                          ? "Compose Email"
                           : "Create Email"}
-                      </a>
+                      </button>
                     )}
 
                     {/* Per-Client Three Vertical Dots (⋮) Menu */}
@@ -1011,7 +1101,7 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
         </div>
       )}
 
-      {/* Compose Follow-Up Insert Modal */}
+      {/* Unified In-App Email & Follow-Up Draft Composer Modal */}
       {composeTarget && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-sm"
@@ -1021,14 +1111,32 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
             className="w-full max-w-xl overflow-hidden rounded-3xl bg-white shadow-2xl ring-1 ring-slate-200"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-slate-100 bg-amber-50/70 px-6 py-4">
+            <div
+              className={`flex items-center justify-between border-b border-slate-100 px-6 py-4 ${
+                composeTarget.mode === "email"
+                  ? "bg-blue-50/70"
+                  : "bg-amber-50/70"
+              }`}
+            >
               <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-600 text-white">
-                  <Repeat className="h-4 w-4" />
+                <div
+                  className={`flex h-9 w-9 items-center justify-center rounded-xl text-white ${
+                    composeTarget.mode === "email"
+                      ? "bg-slate-900"
+                      : "bg-amber-600"
+                  }`}
+                >
+                  {composeTarget.mode === "email" ? (
+                    <Mail className="h-4 w-4" />
+                  ) : (
+                    <Repeat className="h-4 w-4" />
+                  )}
                 </div>
                 <div>
                   <h3 className="text-sm font-semibold text-slate-900">
-                    {composeTarget.stage === "secondary"
+                    {composeTarget.mode === "email"
+                      ? "Email Draft Composer"
+                      : composeTarget.mode === "secondary"
                       ? "Create Secondary Follow-Up Draft"
                       : "Create Primary Follow-Up Draft"}
                   </h3>
@@ -1048,7 +1156,7 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
             </div>
 
             <form
-              onSubmit={handleCreateFollowUpDraft}
+              onSubmit={handleCreateGmailDraft}
               className="space-y-4 px-6 py-5"
             >
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -1088,10 +1196,9 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
                 <label className="label-apple">Subject</label>
                 <input
                   type="text"
-                  required
                   value={composeSubject}
                   onChange={(e) => setComposeSubject(e.target.value)}
-                  placeholder="Follow-up subject..."
+                  placeholder="Write your email subject..."
                   className="input-apple"
                 />
               </div>
@@ -1099,36 +1206,40 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
               <div>
                 <label className="label-apple">Body</label>
                 <textarea
-                  rows={6}
-                  required
+                  rows={7}
                   value={composeBody}
                   onChange={(e) => setComposeBody(e.target.value)}
-                  placeholder="Write your follow-up message..."
+                  placeholder="Write your email message here — save it in the app now and push to Gmail Drafts whenever you're ready..."
                   className="input-apple resize-y"
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-3 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <span className="text-[11px] text-slate-400">
-                  Opens in {GMAIL_ACCOUNT} Drafts & updates all tabs
+                  Saved permanently in SQLite · Gmail: {GMAIL_ACCOUNT}
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setComposeTarget(null)}
-                    className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                    disabled={isSavingDraft}
+                    onClick={handleSaveDraftOnly}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 shadow-sm transition hover:bg-slate-50 disabled:opacity-60"
                   >
-                    Cancel
+                    <Save className="h-3.5 w-3.5 text-blue-600" />
+                    {isSavingDraft ? "Saving..." : "Save Draft in App"}
                   </button>
                   <button
                     type="submit"
-                    disabled={isCreatingDraft}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-amber-700 disabled:opacity-60"
+                    disabled={isSavingDraft}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white shadow-sm transition disabled:opacity-60 ${
+                      composeTarget.mode === "email"
+                        ? "bg-slate-900 hover:bg-blue-600"
+                        : "bg-amber-600 hover:bg-amber-700"
+                    }`}
                   >
                     <Mail className="h-3.5 w-3.5" />
-                    {isCreatingDraft
-                      ? "Creating..."
-                      : "Create Follow Up Draft"}
+                    {isSavingDraft ? "Opening..." : "Create Gmail Draft"}
+                    <ExternalLink className="h-3 w-3" />
                   </button>
                 </div>
               </div>

@@ -67,6 +67,10 @@ export interface ClientRecord {
   followup_status: FollowupStatus;
   followup_scheduled_date: string | null;
   followup_scheduled_time: string | null;
+  email_draft_subject: string;
+  email_draft_body: string;
+  followup_draft_subject: string;
+  followup_draft_body: string;
   created_at: string;
   updated_at: string;
 }
@@ -96,6 +100,10 @@ export interface ClientCreatePayload {
   followup_status?: FollowupStatus;
   followup_scheduled_date?: string | null;
   followup_scheduled_time?: string | null;
+  email_draft_subject?: string;
+  email_draft_body?: string;
+  followup_draft_subject?: string;
+  followup_draft_body?: string;
 }
 
 export interface BatchRecord {

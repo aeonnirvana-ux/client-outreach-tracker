@@ -97,6 +97,10 @@ def init_db() -> None:
                 followup_status TEXT NOT NULL DEFAULT '',
                 followup_scheduled_date TEXT,
                 followup_scheduled_time TEXT,
+                email_draft_subject TEXT NOT NULL DEFAULT '',
+                email_draft_body TEXT NOT NULL DEFAULT '',
+                followup_draft_subject TEXT NOT NULL DEFAULT '',
+                followup_draft_body TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
@@ -250,6 +254,14 @@ def init_db() -> None:
             conn.execute("ALTER TABLE clients ADD COLUMN followup_scheduled_date TEXT")
         if "followup_scheduled_time" not in existing_cols:
             conn.execute("ALTER TABLE clients ADD COLUMN followup_scheduled_time TEXT")
+        if "email_draft_subject" not in existing_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN email_draft_subject TEXT NOT NULL DEFAULT ''")
+        if "email_draft_body" not in existing_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN email_draft_body TEXT NOT NULL DEFAULT ''")
+        if "followup_draft_subject" not in existing_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN followup_draft_subject TEXT NOT NULL DEFAULT ''")
+        if "followup_draft_body" not in existing_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN followup_draft_body TEXT NOT NULL DEFAULT ''")
 
         # Move all unassigned existing clients into Batch 1
         conn.execute(

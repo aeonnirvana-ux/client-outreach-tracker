@@ -90,6 +90,10 @@ class ClientUpdate(BaseModel):
     followup_status: Optional[FollowupStatus] = None
     followup_scheduled_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     followup_scheduled_time: Optional[str] = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+    email_draft_subject: Optional[str] = Field(default=None, max_length=500)
+    email_draft_body: Optional[str] = Field(default=None, max_length=20000)
+    followup_draft_subject: Optional[str] = Field(default=None, max_length=500)
+    followup_draft_body: Optional[str] = Field(default=None, max_length=20000)
 
     @field_validator(
         "scheduled_email_date",
@@ -140,6 +144,10 @@ class ClientOut(BaseModel):
     followup_status: str = ""
     followup_scheduled_date: Optional[str] = None
     followup_scheduled_time: Optional[str] = None
+    email_draft_subject: str = ""
+    email_draft_body: str = ""
+    followup_draft_subject: str = ""
+    followup_draft_body: str = ""
     created_at: str
     updated_at: str
 
