@@ -82,6 +82,7 @@ export const LinkedInPage: React.FC<LinkedInPageProps> = ({
   onNotify,
 }) => {
   const [search, setSearch] = useState("");
+  const [batchFilter, setBatchFilter] = useState<string>("all");
   const [activeFilter, setActiveFilter] = useState<LiFilter>("All");
   const [sortKey, setSortKey] = useState<SortKey>("date_sent");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
@@ -148,6 +149,8 @@ export const LinkedInPage: React.FC<LinkedInPageProps> = ({
   const filteredAndSorted = useMemo(() => {
     const q = search.trim().toLowerCase();
     const filtered = activeClients.filter((client) => {
+      if (batchFilter !== "all" && String(client.batch_id) !== batchFilter)
+        return false;
       const days = getDaysWithoutReply(client.date_sent, client.status);
       if (activeFilter === "Client Logged" && client.status !== "Client Logged")
         return false;
@@ -184,7 +187,7 @@ export const LinkedInPage: React.FC<LinkedInPageProps> = ({
           return ((a.deal_value_usd ?? -1) - (b.deal_value_usd ?? -1)) * dir;
       }
     });
-  }, [activeClients, search, activeFilter, sortKey, sortDir]);
+  }, [activeClients, search, batchFilter, activeFilter, sortKey, sortDir]);
 
   const handleStatusChange = async (client: ClientRecord, newStatus: ClientStatus) => {
     try {
@@ -345,8 +348,26 @@ export const LinkedInPage: React.FC<LinkedInPageProps> = ({
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {LI_FILTERS.map((f) => {
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Filter LinkedIn clients by source batch"
+                value={batchFilter}
+                onChange={(e) => setBatchFilter(e.target.value)}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm focus:border-blue-500 focus:outline-none"
+              >
+                <option value="all">All Batches ({activeClients.length})</option>
+                {batches.map((b) => {
+                  const cnt = activeClients.filter((c) => c.batch_id === b.id).length;
+                  return (
+                    <option key={b.id} value={String(b.id)}>
+                      From {b.name} ({cnt})
+                    </option>
+                  );
+                })}
+              </select>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {LI_FILTERS.map((f) => {
                 const isActive = activeFilter === f;
                 return (
                   <button
@@ -368,8 +389,9 @@ export const LinkedInPage: React.FC<LinkedInPageProps> = ({
                       {filterCounts[f]}
                     </span>
                   </button>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>
@@ -445,8 +467,15 @@ export const LinkedInPage: React.FC<LinkedInPageProps> = ({
                   return (
                     <tr key={client.id} className="hover:bg-slate-50/80">
                       <td className="py-3.5 pl-5 pr-3 align-top">
-                        <div className="font-semibold text-slate-900">
-                          {client.company_name}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-slate-900">
+                            {client.company_name}
+                          </span>
+                          {client.batch_name && (
+                            <span className="rounded-md bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0A66C2] ring-1 ring-inset ring-sky-600/15">
+                              {client.batch_name}
+                            </span>
+                          )}
                         </div>
                         <div className="mt-0.5 text-xs text-slate-600">
                           {client.client_name}

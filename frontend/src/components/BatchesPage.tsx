@@ -305,6 +305,9 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
           const itemsInBatch = activeEmailClients.filter(
             (c) => c.batch_id === batch.id
           );
+          const linkedInMovedCount = clients.filter(
+            (c) => !c.is_archived && c.channel === "linkedin" && c.batch_id === batch.id
+          ).length;
           const accepted = itemsInBatch.filter((c) => c.status === "Accepted").length;
           const pipeline = itemsInBatch.reduce(
             (sum, c) =>
@@ -343,8 +346,11 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
                         isSelected ? "text-slate-300" : "text-slate-400"
                       }`}
                     >
-                      {itemsInBatch.length} client
+                      {itemsInBatch.length} email
                       {itemsInBatch.length === 1 ? "" : "s"}
+                      {linkedInMovedCount > 0
+                        ? ` · ${linkedInMovedCount} LinkedIn`
+                        : ""}
                     </div>
                   </div>
                 </div>

@@ -383,30 +383,36 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     const batchStats = batches.map((batch) => {
       const allInBatch = clients.filter((c) => c.batch_id === batch.id);
       const activeInBatch = allInBatch.filter((c) => !c.is_archived);
+      const linkedInInBatch = activeInBatch.filter(
+        (c) => c.channel === "linkedin"
+      ).length;
+      const emailActiveInBatch = activeInBatch.filter(
+        (c) => (c.channel || "email") === "email"
+      );
       const archivedInBatch = allInBatch.filter((c) => Boolean(c.is_archived)).length;
-      const loggedInBatch = activeInBatch.filter(
+      const loggedInBatch = emailActiveInBatch.filter(
         (c) => c.status === "Client Logged"
       ).length;
-      const draftedInBatch = activeInBatch.filter(
+      const draftedInBatch = emailActiveInBatch.filter(
         (c) => c.status === "Drafted"
       ).length;
-      const scheduledInBatch = activeInBatch.filter(
+      const scheduledInBatch = emailActiveInBatch.filter(
         (c) => c.status === "Scheduled"
       ).length;
-      const sentInBatch = activeInBatch.filter((c) =>
+      const sentInBatch = emailActiveInBatch.filter((c) =>
         SENT_STATUSES.has(c.status)
       ).length;
       const acceptedInBatch = activeInBatch.filter(
         (c) => c.status === "Accepted"
       ).length;
-      const declinedInBatch = activeInBatch.filter(
+      const declinedInBatch = emailActiveInBatch.filter(
         (c) => c.status === "Declined"
       ).length;
-      const withEmailInBatch = allInBatch.filter(hasValidEmail).length;
-      const missingEmailInBatch = allInBatch.length - withEmailInBatch;
+      const withEmailInBatch = emailActiveInBatch.filter(hasValidEmail).length;
+      const missingEmailInBatch = emailActiveInBatch.length - withEmailInBatch;
       const emailCoveragePct =
-        allInBatch.length > 0
-          ? Math.round((withEmailInBatch / allInBatch.length) * 100)
+        emailActiveInBatch.length > 0
+          ? Math.round((withEmailInBatch / emailActiveInBatch.length) * 100)
           : 0;
       const pipelineInBatch = activeInBatch.reduce(
         (s, c) =>
@@ -422,7 +428,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         { label: "Client Logged", value: loggedInBatch, color: "#94A3B8" },
         { label: "Drafted", value: draftedInBatch, color: "#64748B" },
         { label: "Scheduled", value: scheduledInBatch, color: "#8B5CF6" },
-        { label: "Sent", value: Math.max(0, sentInBatch - acceptedInBatch), color: "#2563EB" },
+        { label: "Emails Sent", value: Math.max(0, sentInBatch - acceptedInBatch), color: "#2563EB" },
+        { label: "Moved to LinkedIn", value: linkedInInBatch, color: "#0A66C2" },
         { label: "Accepted", value: acceptedInBatch, color: "#10B981" },
         { label: "Declined", value: declinedInBatch, color: "#F43F5E" },
         { label: "Archived", value: archivedInBatch, color: "#F59E0B" },
@@ -436,10 +443,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         drafted: draftedInBatch,
         scheduled: scheduledInBatch,
         sent: sentInBatch,
+        linkedIn: linkedInInBatch,
         accepted: acceptedInBatch,
         declined: declinedInBatch,
         archived: archivedInBatch,
         withEmail: withEmailInBatch,
+        emailTotal: emailActiveInBatch.length,
         missingEmail: missingEmailInBatch,
         emailCoveragePct,
         pipeline: pipelineInBatch,
@@ -688,6 +697,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   <span className="h-2 w-2 rounded-full bg-blue-600" /> Sent
                 </span>
                 <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-[#0A66C2]" /> LinkedIn
+                </span>
+                <span className="inline-flex items-center gap-1">
                   <span className="h-2 w-2 rounded-full bg-rose-500" /> Declined
                 </span>
                 <span className="inline-flex items-center gap-1">
@@ -732,6 +744,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                           title={`Sent: ${b.sent}`}
                         />
                         <div
+                          className="bg-[#0A66C2]"
+                          style={{ width: seg(b.linkedIn) }}
+                          title={`Moved to LinkedIn: ${b.linkedIn}`}
+                        />
+                        <div
                           className="bg-rose-500"
                           style={{ width: seg(b.declined) }}
                           title={`Declined: ${b.declined}`}
@@ -773,12 +790,17 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   <p className="mt-0.5 text-xs text-slate-500">
                     Emails in details:{" "}
                     <strong className="text-slate-900">
-                      {b.withEmail} / {b.total}
+                      {b.withEmail} / {b.emailTotal}
                     </strong>{" "}
                     ({b.emailCoveragePct}%)
+                    {b.linkedIn > 0 && (
+                      <span className="ml-1.5 font-medium text-[#0A66C2]">
+                        · {b.linkedIn} moved to LinkedIn
+                      </span>
+                    )}
                     {b.missingEmail > 0 && (
                       <span className="ml-1.5 text-amber-700">
-                        · {b.missingEmail} missing
+                        · {b.missingEmail} missing email
                       </span>
                     )}
                   </p>
@@ -860,6 +882,17 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                     <span className="mt-0.5 block text-base font-bold text-amber-800">
                       {b.archived}
                     </span>
+                  </div>
+                  <div className="col-span-2 rounded-xl bg-sky-50/90 p-2.5 sm:col-span-3">
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#0A66C2]">
+                        <Linkedin className="h-3.5 w-3.5" />
+                        Moved to LinkedIn Outreach
+                      </span>
+                      <span className="text-base font-bold text-[#0A66C2]">
+                        {b.linkedIn}
+                      </span>
+                    </div>
                   </div>
                 </div>
               </div>
