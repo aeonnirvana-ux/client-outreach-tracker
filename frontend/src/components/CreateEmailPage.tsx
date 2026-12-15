@@ -49,6 +49,7 @@ type EmailSubTab =
   | "follow_ups";
 
 type FollowUpInnerTab = "primary" | "secondary";
+type CreatedScheduledInnerTab = "all" | "in_app_drafted" | "scheduled";
 
 const GMAIL_ACCOUNT = "aeonnirvana@gmail.com";
 const SUBJECT_STORAGE_KEY = "outreach_email_default_subject";
@@ -102,6 +103,8 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
   onNotify,
 }) => {
   const [subTab, setSubTab] = useState<EmailSubTab>("not_created");
+  const [createdScheduledTab, setCreatedScheduledTab] =
+    useState<CreatedScheduledInnerTab>("all");
   const [followUpTab, setFollowUpTab] = useState<FollowUpInnerTab>("primary");
   const [search, setSearch] = useState("");
   const [batchFilter, setBatchFilter] = useState<string>("all");
@@ -174,6 +177,8 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
   const tabBuckets = useMemo(() => {
     const notCreated: ClientRecord[] = [];
     const createdScheduled: ClientRecord[] = [];
+    const inAppDrafted: ClientRecord[] = [];
+    const scheduledOnly: ClientRecord[] = [];
     const alreadySent: ClientRecord[] = [];
     const missingEmail: ClientRecord[] = [];
 
@@ -182,10 +187,23 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
         missingEmail.push(c);
         continue;
       }
+      const hasInAppDraft = Boolean(
+        (c.email_draft_subject || "").trim() || (c.email_draft_body || "").trim()
+      );
       if (c.status === "Client Logged") {
-        notCreated.push(c);
+        if (hasInAppDraft) {
+          createdScheduled.push(c);
+          inAppDrafted.push(c);
+        } else {
+          notCreated.push(c);
+        }
       } else if (c.status === "Drafted" || c.status === "Scheduled") {
         createdScheduled.push(c);
+        if (c.status === "Drafted" && hasInAppDraft) {
+          inAppDrafted.push(c);
+        } else if (c.status === "Scheduled") {
+          scheduledOnly.push(c);
+        }
       } else if (SENT_STATUSES.has(c.status)) {
         alreadySent.push(c);
       }
@@ -200,6 +218,8 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
     return {
       notCreated,
       createdScheduled,
+      inAppDrafted,
+      scheduledOnly,
       alreadySent,
       secondaryEligible,
       missingEmail,
@@ -231,14 +251,21 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
           : tabBuckets.secondaryEligible
       );
     }
+    if (subTab === "created_scheduled") {
+      const source =
+        createdScheduledTab === "in_app_drafted"
+          ? tabBuckets.inAppDrafted
+          : createdScheduledTab === "scheduled"
+          ? tabBuckets.scheduledOnly
+          : tabBuckets.createdScheduled;
+      return filterList(source);
+    }
     const source =
       subTab === "not_created"
         ? tabBuckets.notCreated
-        : subTab === "created_scheduled"
-        ? tabBuckets.createdScheduled
         : tabBuckets.alreadySent;
     return filterList(source);
-  }, [tabBuckets, subTab, followUpTab, search, batchFilter]);
+  }, [tabBuckets, subTab, createdScheduledTab, followUpTab, search, batchFilter]);
 
   const visibleMissingEmails = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -308,6 +335,9 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
     const { client, mode } = composeTarget;
     setIsSavingDraft(true);
     try {
+      const hasDraftContent = Boolean(
+        composeSubject.trim() || composeBody.trim()
+      );
       const payload =
         mode === "email"
           ? {
@@ -316,6 +346,9 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
               bcc_email: composeBcc.trim(),
               email_draft_subject: composeSubject,
               email_draft_body: composeBody,
+              ...(hasDraftContent && client.status === "Client Logged"
+                ? { status: "Drafted" as ClientStatus }
+                : {}),
             }
           : {
               client_email: composeTo.trim(),
@@ -333,7 +366,9 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
       const updated = await updateClient(client.id, payload);
       onClientUpdated(updated);
       onNotify(
-        `Saved draft in app for ${client.company_name} — ready whenever you need it`,
+        mode === "email" && hasDraftContent && client.status === "Client Logged"
+          ? `Saved in-app draft for ${client.company_name} — status updated to Drafted`
+          : `Saved draft in app for ${client.company_name} — ready whenever you need it`,
         "success"
       );
       setComposeTarget(null);
@@ -679,6 +714,83 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
 
       {/* Main Content Window */}
       <div className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-card">
+        {/* Created & Scheduled Inner Window Header (All / In-App Drafted Emails / Scheduled) */}
+        {subTab === "created_scheduled" && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-violet-200/70 bg-violet-50/50 px-5 py-4">
+            <div>
+              <h2 className="text-sm font-semibold text-violet-950">
+                Created & Scheduled Emails
+              </h2>
+              <p className="text-xs text-violet-800/80">
+                In-app drafted emails automatically update to Drafted across the entire app and stay ready to send to Gmail anytime.
+              </p>
+            </div>
+
+            <div className="inline-flex flex-wrap rounded-2xl bg-white p-1 shadow-sm ring-1 ring-violet-200">
+              <button
+                type="button"
+                onClick={() => setCreatedScheduledTab("all")}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                  createdScheduledTab === "all"
+                    ? "bg-violet-700 text-white shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                All
+                <span
+                  className={`rounded-full px-1.5 text-[10px] ${
+                    createdScheduledTab === "all"
+                      ? "bg-white/25 text-white"
+                      : "bg-slate-100 text-slate-600"
+                  }`}
+                >
+                  {tabBuckets.createdScheduled.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreatedScheduledTab("in_app_drafted")}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                  createdScheduledTab === "in_app_drafted"
+                    ? "bg-slate-900 text-white shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                In-App Drafted Emails
+                <span
+                  className={`rounded-full px-1.5 text-[10px] ${
+                    createdScheduledTab === "in_app_drafted"
+                      ? "bg-white/25 text-white"
+                      : "bg-slate-100 text-slate-600"
+                  }`}
+                >
+                  {tabBuckets.inAppDrafted.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreatedScheduledTab("scheduled")}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                  createdScheduledTab === "scheduled"
+                    ? "bg-indigo-600 text-white shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Scheduled
+                <span
+                  className={`rounded-full px-1.5 text-[10px] ${
+                    createdScheduledTab === "scheduled"
+                      ? "bg-white/25 text-white"
+                      : "bg-slate-100 text-slate-600"
+                  }`}
+                >
+                  {tabBuckets.scheduledOnly.length}
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Follow-Up Inner Window Header (Primary vs Create Secondary Follow Up) */}
         {subTab === "follow_ups" && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-200/70 bg-amber-50/50 px-5 py-4">

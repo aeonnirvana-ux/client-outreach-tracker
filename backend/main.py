@@ -144,6 +144,24 @@ _backup_task: Optional[asyncio.Task] = None
 async def on_startup() -> None:
     global _backup_task
     init_db()
+    # Ensure any existing in-app drafted emails have status='Drafted' across the app
+    try:
+        with get_db() as db:
+            db.execute(
+                """
+                UPDATE clients
+                SET status = 'Drafted', updated_at = ?
+                WHERE status = 'Client Logged'
+                  AND (
+                    TRIM(COALESCE(email_draft_subject, '')) != ''
+                    OR TRIM(COALESCE(email_draft_body, '')) != ''
+                  )
+                """,
+                (_utc_now_iso(),),
+            )
+            db.commit()
+    except Exception as exc:
+        print(f"[Startup] In-app draft status sync warning: {exc}")
     try:
         migrate_local_uploads_to_s3()
     except Exception as exc:
