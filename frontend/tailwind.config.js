@@ -5,11 +5,11 @@ export default {
     extend: {
       fontFamily: {
         sans: [
+          '"Google Sans"',
+          '"Google Sans Text"',
+          '"Plus Jakarta Sans"',
           "-apple-system",
           "BlinkMacSystemFont",
-          '"SF Pro Text"',
-          '"SF Pro Display"',
-          '"Inter"',
           '"Segoe UI"',
           "Roboto",
           "sans-serif",

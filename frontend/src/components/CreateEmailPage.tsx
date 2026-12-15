@@ -80,6 +80,16 @@ function applyTemplate(text: string, client: ClientRecord): string {
     .replace(/\{demo_app\}/gi, client.demo_app_sent);
 }
 
+function getGmailBaseUrl(accountEmail: string): string {
+  const domain = (accountEmail.split("@")[1] || "").toLowerCase();
+  // For Google Workspace custom domains (e.g. aeonnirvana.com), /a/<domain>/
+  // forces Google to open ONLY that Workspace inbox instead of falling back to personal Gmail.
+  if (domain && domain !== "gmail.com" && domain !== "googlemail.com") {
+    return `https://mail.google.com/a/${encodeURIComponent(domain)}/`;
+  }
+  return "https://mail.google.com/mail/u/";
+}
+
 function buildGmailComposeUrl(opts: {
   fromAccount: string;
   to: string;
@@ -88,6 +98,7 @@ function buildGmailComposeUrl(opts: {
   subject?: string;
   body?: string;
 }): string {
+  const base = getGmailBaseUrl(opts.fromAccount);
   const params = new URLSearchParams();
   params.set("authuser", opts.fromAccount);
   params.set("view", "cm");
@@ -97,7 +108,7 @@ function buildGmailComposeUrl(opts: {
   if (opts.bcc && opts.bcc.trim()) params.set("bcc", opts.bcc.trim());
   if (opts.subject && opts.subject.trim()) params.set("su", opts.subject.trim());
   if (opts.body && opts.body.trim()) params.set("body", opts.body.trim());
-  return `https://mail.google.com/mail/?${params.toString()}`;
+  return `${base}?${params.toString()}`;
 }
 
 export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
@@ -539,7 +550,7 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
     }
   };
 
-  const draftsUrl = `https://mail.google.com/mail/?authuser=${encodeURIComponent(
+  const draftsUrl = `${getGmailBaseUrl(activeSender)}?authuser=${encodeURIComponent(
     activeSender
   )}#drafts`;
 
