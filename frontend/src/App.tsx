@@ -342,9 +342,16 @@ export const App: React.FC = () => {
   if (authChecking) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F5F5F7]">
-        <div className="flex items-center gap-3 rounded-2xl bg-white px-5 py-3.5 text-xs font-medium text-slate-600 shadow-sm ring-1 ring-slate-200">
-          <div className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-slate-900" />
-          <span>Unlocking workspace...</span>
+        <div className="flex flex-col items-center gap-3 rounded-3xl bg-white px-7 py-5 shadow-sm ring-1 ring-slate-200">
+          <img
+            src="/aeon-logo.png"
+            alt="AEON"
+            className="h-8 w-auto object-contain"
+          />
+          <div className="flex items-center gap-2.5 text-xs font-medium text-slate-600">
+            <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-slate-300 border-t-blue-700" />
+            <span>Unlocking AEON workspace...</span>
+          </div>
         </div>
       </div>
     );
@@ -369,16 +376,19 @@ export const App: React.FC = () => {
       {/* Apple-minimal Glassmorphic Top Navigation */}
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-900 text-xs font-bold tracking-tight text-white shadow-sm">
-              OT
-            </div>
+          <div className="flex items-center gap-3">
+            <img
+              src="/aeon-logo.png"
+              alt="AEON"
+              className="h-7 w-auto shrink-0 object-contain"
+            />
+            <div className="hidden h-6 w-px bg-slate-200 sm:block" />
             <div>
               <span className="block text-sm font-semibold tracking-tight text-slate-900">
                 Outreach & Deal Tracker
               </span>
               <span className="hidden text-[11px] text-slate-400 sm:block">
-                Python FastAPI · {authStatus.db_engine}
+                AEON · {authStatus.db_engine}
               </span>
             </div>
           </div>
