@@ -11,6 +11,9 @@ import {
 } from "./types";
 
 async function parseError(res: Response): Promise<string> {
+  if (res.status === 401 && !res.url.includes("/api/auth/")) {
+    window.dispatchEvent(new Event("outreach-auth-required"));
+  }
   try {
     const data = await res.json();
     if (typeof data?.detail === "string") return data.detail;
@@ -21,6 +24,89 @@ async function parseError(res: Response): Promise<string> {
     // ignore
   }
   return `Request failed (${res.status})`;
+}
+
+// ── Auth & Backup API ────────────────────────────────────────────────────────
+
+export interface AuthStatus {
+  needs_setup: boolean;
+  authenticated: boolean;
+  email: string;
+  db_engine: string;
+  storage_engine: string;
+}
+
+export interface CloudBackupItem {
+  key: string;
+  size_bytes: number;
+  last_modified: string;
+}
+
+export interface BackupStatus {
+  db_engine: string;
+  storage_engine: string;
+  s3_enabled: boolean;
+  last_backup_at: string | null;
+  clients_count: number;
+  batches_count: number;
+  cloud_backups: CloudBackupItem[];
+}
+
+export async function fetchAuthStatus(): Promise<AuthStatus> {
+  const res = await fetch("/api/auth/status");
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function setupPassword(password: string): Promise<{ ok: boolean; authenticated: boolean; email: string }> {
+  const res = await fetch("/api/auth/setup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password }),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function loginPassword(password: string): Promise<{ ok: boolean; authenticated: boolean; email: string }> {
+  const res = await fetch("/api/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password }),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function logoutSession(): Promise<void> {
+  await fetch("/api/auth/logout", { method: "POST" });
+}
+
+export async function logoutAllSessions(): Promise<void> {
+  await fetch("/api/auth/logout-all", { method: "POST" });
+}
+
+export async function fetchBackupStatus(): Promise<BackupStatus> {
+  const res = await fetch("/api/backup/status");
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function runCloudBackup(): Promise<{
+  ok: boolean;
+  backed_up_at: string;
+  storage: string;
+  key: string;
+  size_bytes: number;
+  counts: { clients: number; batches: number };
+}> {
+  const res = await fetch("/api/backup/run", { method: "POST" });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export function getDownloadBackupUrl(): string {
+  return "/api/backup/download";
 }
 
 export async function fetchBatches(): Promise<BatchRecord[]> {

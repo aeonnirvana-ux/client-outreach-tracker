@@ -221,3 +221,7 @@ class VaultFolderUpdate(BaseModel):
 class VaultFolderLinkCreate(BaseModel):
     url: str = Field(..., min_length=1, max_length=2000)
     title: str = Field(default="", max_length=200)
+
+
+class AuthPasswordRequest(BaseModel):
+    password: str = Field(..., min_length=1, max_length=200)

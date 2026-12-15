@@ -9,10 +9,18 @@ import {
   Linkedin,
   Mail,
   PlusCircle,
+  ShieldCheck,
   XCircle,
 } from "lucide-react";
 import { BatchRecord, ClientRecord } from "./types";
-import { createBatch, fetchBatches, fetchClients, updateClient } from "./api";
+import {
+  AuthStatus,
+  createBatch,
+  fetchAuthStatus,
+  fetchBatches,
+  fetchClients,
+  updateClient,
+} from "./api";
 import { isScheduledTimeDue } from "./utils";
 import { LogClientPage } from "./components/LogClientPage";
 import { MasterTablePage } from "./components/MasterTablePage";
@@ -23,6 +31,8 @@ import { DashboardPage } from "./components/DashboardPage";
 import { VaultPage } from "./components/VaultPage";
 import { ArchivePage } from "./components/ArchivePage";
 import { CreateBatchModal } from "./components/CreateBatchModal";
+import { LoginScreen } from "./components/LoginScreen";
+import { SecurityBackupModal } from "./components/SecurityBackupModal";
 
 type ActivePage =
   | "log"
@@ -54,7 +64,10 @@ export const App: React.FC = () => {
     }
   });
   const [isLoading, setIsLoading] = useState(true);
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
   const [showCreateBatchModal, setShowCreateBatchModal] = useState(false);
+  const [showSecurityModal, setShowSecurityModal] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const notify = useCallback(
@@ -126,9 +139,41 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const checkAuth = useCallback(async () => {
+    setAuthChecking(true);
+    try {
+      const status = await fetchAuthStatus();
+      setAuthStatus(status);
+    } catch {
+      setAuthStatus({
+        needs_setup: false,
+        authenticated: false,
+        email: "aeonnirvana@gmail.com",
+        db_engine: "PostgreSQL",
+        storage_engine: "Cloud Storage (S3)",
+      });
+    } finally {
+      setAuthChecking(false);
+    }
+  }, []);
+
   useEffect(() => {
-    loadAll();
-  }, [loadAll]);
+    checkAuth();
+  }, [checkAuth]);
+
+  useEffect(() => {
+    const onAuthRequired = () => {
+      setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
+    };
+    window.addEventListener("outreach-auth-required", onAuthRequired);
+    return () => window.removeEventListener("outreach-auth-required", onAuthRequired);
+  }, []);
+
+  useEffect(() => {
+    if (authStatus?.authenticated) {
+      loadAll();
+    }
+  }, [authStatus?.authenticated, loadAll]);
 
   // Live check every 30s: auto-promote due Scheduled initial emails AND Scheduled follow-ups to Sent
   useEffect(() => {
@@ -294,6 +339,31 @@ export const App: React.FC = () => {
     },
   ];
 
+  if (authChecking) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F5F5F7]">
+        <div className="flex items-center gap-3 rounded-2xl bg-white px-5 py-3.5 text-xs font-medium text-slate-600 shadow-sm ring-1 ring-slate-200">
+          <div className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-slate-900" />
+          <span>Unlocking workspace...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authStatus?.authenticated) {
+    return (
+      <LoginScreen
+        needsSetup={Boolean(authStatus?.needs_setup)}
+        email={authStatus?.email || "aeonnirvana@gmail.com"}
+        dbEngine={authStatus?.db_engine || "PostgreSQL"}
+        storageEngine={authStatus?.storage_engine || "Cloud Storage (S3)"}
+        onAuthenticated={() => {
+          checkAuth();
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#F5F5F7] text-slate-900">
       {/* Apple-minimal Glassmorphic Top Navigation */}
@@ -308,40 +378,52 @@ export const App: React.FC = () => {
                 Outreach & Deal Tracker
               </span>
               <span className="hidden text-[11px] text-slate-400 sm:block">
-                Python FastAPI · SQLite
+                Python FastAPI · {authStatus.db_engine}
               </span>
             </div>
           </div>
 
-          {/* 7-Tab Segmented Control (horizontally scrollable on small screens) */}
-          <nav
-            aria-label="Primary pages"
-            className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-2xl bg-slate-100 p-1 ring-1 ring-inset ring-slate-200/70"
-          >
-            {navItems.map((tab) => {
-              const isActive = activePage === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActivePage(tab.id)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition-all ${
-                    isActive
-                      ? "bg-white text-slate-900 shadow-sm"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  {tab.icon}
-                  <span>{tab.label}</span>
-                  {tab.badge !== undefined && (
-                    <span className="rounded-full bg-slate-200/80 px-1.5 text-[10px] font-semibold text-slate-600">
-                      {tab.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+          <div className="flex max-w-full items-center gap-2">
+            {/* 8-Tab Segmented Control (horizontally scrollable on small screens) */}
+            <nav
+              aria-label="Primary pages"
+              className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-2xl bg-slate-100 p-1 ring-1 ring-inset ring-slate-200/70"
+            >
+              {navItems.map((tab) => {
+                const isActive = activePage === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActivePage(tab.id)}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition-all ${
+                      isActive
+                        ? "bg-white text-slate-900 shadow-sm"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {tab.icon}
+                    <span>{tab.label}</span>
+                    {tab.badge !== undefined && (
+                      <span className="rounded-full bg-slate-200/80 px-1.5 text-[10px] font-semibold text-slate-600">
+                        {tab.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <button
+              type="button"
+              onClick={() => setShowSecurityModal(true)}
+              title="Security, Storage & Backups"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-2xl bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200/80 transition hover:bg-emerald-100"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">Security & Backups</span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -424,6 +506,18 @@ export const App: React.FC = () => {
         existingBatches={batches}
         onClose={() => setShowCreateBatchModal(false)}
         onCreate={handleCreateBatch}
+      />
+
+      {/* Security & Backups Modal */}
+      <SecurityBackupModal
+        isOpen={showSecurityModal}
+        onClose={() => setShowSecurityModal(false)}
+        onLoggedOut={() => {
+          setClients([]);
+          setBatches([]);
+          checkAuth();
+        }}
+        onNotify={notify}
       />
 
       {/* Floating Toast Notification */}

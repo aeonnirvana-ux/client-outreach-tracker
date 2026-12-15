@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
+import json
 import re
+import tempfile
 import urllib.request
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -11,18 +14,41 @@ from typing import Any, List, Optional
 
 from fastapi import FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from database import (
-    PDF_UPLOAD_DIR,
-    PROJECT_ROOT,
-    VAULT_UPLOAD_DIR,
-    get_connection,
-    init_db,
-    row_to_dict,
+from auth import (
+    OWNER_EMAIL,
+    SESSION_COOKIE_NAME,
+    check_login_rate_limit,
+    clear_login_failures,
+    clear_session_cookie,
+    create_session,
+    get_stored_password_hash,
+    hash_password,
+    record_login_failure,
+    revoke_all_sessions,
+    revoke_session,
+    save_password_hash,
+    set_session_cookie,
+    validate_session_token,
+    verify_password,
 )
+from backup import (
+    BACKUP_PREFIX,
+    build_backup_snapshot,
+    daily_backup_loop,
+    run_cloud_backup,
+)
+from database import (
+    PROJECT_ROOT,
+    USE_POSTGRES,
+    get_db,
+    init_db,
+)
+from gmail_sync import build_apps_script
 from schemas import (
+    AuthPasswordRequest,
     BatchCreate,
     BatchOut,
     BatchUpdate,
@@ -38,10 +64,18 @@ from schemas import (
     VaultLinkCreate,
     VaultLinkUpdate,
 )
-from gmail_sync import build_apps_script
 from sheets_export import build_styled_sheets_workbook
+from storage import (
+    USE_S3,
+    delete_object,
+    get_object_bytes,
+    list_objects,
+    migrate_local_uploads_to_s3,
+    put_object_bytes,
+    put_object_file,
+)
 
-app = FastAPI(title="Client Outreach & Deal Tracker", version="1.0.0")
+app = FastAPI(title="Client Outreach & Deal Tracker", version="2.0.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -56,17 +90,77 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+PUBLIC_API_PATHS = {
+    "/api/health",
+    "/api/auth/status",
+    "/api/auth/setup",
+    "/api/auth/login",
+    "/api/gmail/targets",
+    "/api/gmail/sync",
+}
+
+
+@app.middleware("http")
+async def auth_and_security_headers_middleware(request: Request, call_next):
+    path = request.url.path
+
+    # Protect all /api/* routes except explicit public/token-verified routes
+    if path.startswith("/api/") and request.method != "OPTIONS" and path not in PUBLIC_API_PATHS:
+        token = request.cookies.get(SESSION_COOKIE_NAME)
+        if not validate_session_token(token):
+            detail = (
+                "Initial password setup required"
+                if get_stored_password_hash() is None
+                else "Authentication required"
+            )
+            resp = JSONResponse(status_code=401, content={"detail": detail})
+            _apply_security_headers(resp, request)
+            return resp
+
+    response = await call_next(request)
+    _apply_security_headers(response, request)
+    return response
+
+
+def _apply_security_headers(response: Response, request: Request) -> None:
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    is_https = (
+        request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").lower() == "https"
+    )
+    if is_https:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+
+
 AWAITING_STATUSES = {"Sent", "Followed Up", "Proposal Sent"}
 PROTECTED_DEAL_STATUSES = {"Demo Booked", "Proposal Sent", "Accepted", "Declined"}
 
+_backup_task: Optional[asyncio.Task] = None
+
 
 @app.on_event("startup")
-def on_startup() -> None:
+async def on_startup() -> None:
+    global _backup_task
     init_db()
+    try:
+        migrate_local_uploads_to_s3()
+    except Exception as exc:
+        print(f"[Startup] S3 migration warning: {exc}")
+    if _backup_task is None or _backup_task.done():
+        _backup_task = asyncio.create_task(daily_backup_loop())
 
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    if forwarded:
+        return forwarded
+    return request.client.host if request.client else "unknown"
 
 
 def _sanitize_filename(name: str) -> str:
@@ -82,12 +176,7 @@ def _sanitize_filename(name: str) -> str:
 def _delete_pdf_file(filename: Optional[str]) -> None:
     if not filename:
         return
-    target = (PDF_UPLOAD_DIR / filename).resolve()
-    if target.parent == PDF_UPLOAD_DIR.resolve() and target.exists():
-        try:
-            target.unlink()
-        except OSError:
-            pass
+    delete_object(f"clients/{Path(filename).name}")
 
 
 def _compute_days_without_reply(date_sent: str, status: str) -> Optional[int]:
@@ -108,30 +197,27 @@ CLIENT_SELECT_SQL = """
 """
 
 
-def _get_default_batch_id(conn) -> int:
-    row = conn.execute("SELECT id FROM batches ORDER BY id ASC LIMIT 1").fetchone()
+def _get_default_batch_id(db) -> int:
+    row = db.fetchone("SELECT id FROM batches ORDER BY id ASC LIMIT 1")
     if row is not None:
         return int(row["id"])
-    cur = conn.execute(
+    return db.insert_returning_id(
         "INSERT INTO batches (name, created_at) VALUES (?, ?)",
         ("Batch 1", _utc_now_iso()),
     )
-    return int(cur.lastrowid)
 
 
 def _get_client_or_404(client_id: int) -> dict[str, Any]:
-    with get_connection() as conn:
-        row = conn.execute(
-            f"{CLIENT_SELECT_SQL} WHERE c.id = ?", (client_id,)
-        ).fetchone()
+    with get_db() as db:
+        row = db.fetchone(f"{CLIENT_SELECT_SQL} WHERE c.id = ?", (client_id,))
     if row is None:
         raise HTTPException(status_code=404, detail="Client not found")
-    return row_to_dict(row)
+    return row
 
 
 def _get_batch_or_404(batch_id: int) -> dict[str, Any]:
-    with get_connection() as conn:
-        row = conn.execute(
+    with get_db() as db:
+        row = db.fetchone(
             """
             SELECT b.*, COUNT(c.id) AS client_count
             FROM batches b
@@ -140,28 +226,137 @@ def _get_batch_or_404(batch_id: int) -> dict[str, Any]:
             GROUP BY b.id
             """,
             (batch_id,),
-        ).fetchone()
+        )
     if row is None:
         raise HTTPException(status_code=404, detail="Batch not found")
-    return row_to_dict(row)
+    return row
 
 
 @app.get("/api/health")
 def health_check() -> dict[str, str]:
-    return {"status": "ok"}
+    return {
+        "status": "ok",
+        "db": "postgresql" if USE_POSTGRES else "sqlite",
+        "storage": "s3" if USE_S3 else "local",
+    }
+
+
+# ── Authentication API (Log In Once, Stay Logged In 365 Days) ────────────────
+
+@app.get("/api/auth/status")
+def auth_status(request: Request) -> dict[str, Any]:
+    pw_hash = get_stored_password_hash()
+    needs_setup = pw_hash is None
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    authenticated = False if needs_setup else validate_session_token(token)
+    return {
+        "needs_setup": needs_setup,
+        "authenticated": authenticated,
+        "email": OWNER_EMAIL,
+        "db_engine": "PostgreSQL" if USE_POSTGRES else "SQLite",
+        "storage_engine": "Cloud Storage (S3)" if USE_S3 else "Local Disk",
+    }
+
+
+@app.post("/api/auth/setup")
+def auth_setup(payload: AuthPasswordRequest, request: Request, response: Response) -> dict[str, Any]:
+    if get_stored_password_hash() is not None:
+        raise HTTPException(
+            status_code=403,
+            detail="Password is already configured. Please sign in instead.",
+        )
+    password = payload.password.strip()
+    if len(password) < 6:
+        raise HTTPException(
+            status_code=400, detail="Please choose a password of at least 6 characters."
+        )
+    save_password_hash(hash_password(password))
+    raw_token = create_session(request.headers.get("user-agent", ""))
+    set_session_cookie(response, raw_token, request)
+    return {"ok": True, "authenticated": True, "email": OWNER_EMAIL}
+
+
+@app.post("/api/auth/login")
+def auth_login(payload: AuthPasswordRequest, request: Request, response: Response) -> dict[str, Any]:
+    ip = _client_ip(request)
+    check_login_rate_limit(ip)
+    pw_hash = get_stored_password_hash()
+    if pw_hash is None:
+        raise HTTPException(
+            status_code=400,
+            detail="No password set yet. Complete initial password setup first.",
+        )
+    if not verify_password(payload.password, pw_hash):
+        record_login_failure(ip)
+        raise HTTPException(status_code=401, detail="Incorrect password. Please try again.")
+
+    clear_login_failures(ip)
+    raw_token = create_session(request.headers.get("user-agent", ""))
+    set_session_cookie(response, raw_token, request)
+    return {"ok": True, "authenticated": True, "email": OWNER_EMAIL}
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request, response: Response) -> dict[str, Any]:
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    revoke_session(token)
+    clear_session_cookie(response)
+    return {"ok": True}
+
+
+@app.post("/api/auth/logout-all")
+def auth_logout_all(response: Response) -> dict[str, Any]:
+    revoke_all_sessions()
+    clear_session_cookie(response)
+    return {"ok": True}
+
+
+# ── Backups API ──────────────────────────────────────────────────────────────
+
+@app.get("/api/backup/status")
+def get_backup_status() -> dict[str, Any]:
+    with get_db() as db:
+        last_backup = _get_setting(db, "last_backup_at") or None
+        clients_count = db.fetchone("SELECT COUNT(*) AS cnt FROM clients")
+        batches_count = db.fetchone("SELECT COUNT(*) AS cnt FROM batches")
+    cloud_backups = list_objects(BACKUP_PREFIX)[:10] if USE_S3 else []
+    return {
+        "db_engine": "PostgreSQL" if USE_POSTGRES else "SQLite",
+        "storage_engine": "Cloud Storage (S3)" if USE_S3 else "Local Disk",
+        "s3_enabled": USE_S3,
+        "last_backup_at": last_backup,
+        "clients_count": int(clients_count["cnt"]) if clients_count else 0,
+        "batches_count": int(batches_count["cnt"]) if batches_count else 0,
+        "cloud_backups": cloud_backups,
+    }
+
+
+@app.post("/api/backup/run")
+def trigger_cloud_backup() -> dict[str, Any]:
+    return run_cloud_backup()
+
+
+@app.get("/api/backup/download")
+def download_full_backup() -> Response:
+    snapshot = build_backup_snapshot()
+    raw = json.dumps(snapshot, ensure_ascii=False, indent=2).encode("utf-8")
+    filename = f"outreach_backup_{date.today().isoformat()}.json"
+    return Response(
+        content=raw,
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 # ── Gmail Auto-Sync API ──────────────────────────────────────────────────────
 
-def _get_setting(conn, key: str, default: str = "") -> str:
-    row = conn.execute(
-        "SELECT value FROM app_settings WHERE key = ?", (key,)
-    ).fetchone()
-    return str(row["value"]) if row is not None else default
+def _get_setting(db, key: str, default: str = "") -> str:
+    row = db.fetchone("SELECT value FROM app_settings WHERE key = ?", (key,))
+    return str(row["value"]) if row is not None and row.get("value") is not None else default
 
 
-def _set_setting(conn, key: str, value: str) -> None:
-    conn.execute(
+def _set_setting(db, key: str, value: str) -> None:
+    db.execute(
         """
         INSERT INTO app_settings (key, value) VALUES (?, ?)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value
@@ -171,25 +366,25 @@ def _set_setting(conn, key: str, value: str) -> None:
 
 
 def _verify_sync_token(x_sync_token: Optional[str]) -> None:
-    with get_connection() as conn:
-        expected = _get_setting(conn, "gmail_sync_token")
+    with get_db() as db:
+        expected = _get_setting(db, "gmail_sync_token")
     if not expected or not x_sync_token or x_sync_token != expected:
         raise HTTPException(status_code=401, detail="Invalid Gmail sync token.")
 
 
 @app.get("/api/gmail/config")
 def get_gmail_sync_config(request: Request) -> dict[str, Any]:
-    with get_connection() as conn:
-        token = _get_setting(conn, "gmail_sync_token")
-        last_sync_at = _get_setting(conn, "gmail_last_sync_at") or None
-        last_sync_summary = _get_setting(conn, "gmail_last_sync_summary") or None
+    with get_db() as db:
+        token = _get_setting(db, "gmail_sync_token")
+        last_sync_at = _get_setting(db, "gmail_last_sync_at") or None
+        last_sync_summary = _get_setting(db, "gmail_last_sync_summary") or None
 
     base_url = str(request.base_url).rstrip("/")
     if "up.railway.app" in base_url and base_url.startswith("http://"):
         base_url = "https://" + base_url[len("http://"):]
 
     return {
-        "gmail_account": "aeonnirvana@gmail.com",
+        "gmail_account": OWNER_EMAIL,
         "connected": bool(last_sync_at),
         "last_sync_at": last_sync_at,
         "last_sync_summary": last_sync_summary,
@@ -202,16 +397,16 @@ def get_gmail_sync_targets(
     x_sync_token: Optional[str] = Header(default=None),
 ) -> List[dict[str, Any]]:
     _verify_sync_token(x_sync_token)
-    with get_connection() as conn:
-        rows = conn.execute(
+    with get_db() as db:
+        rows = db.fetchall(
             """
             SELECT id, company_name, client_name, client_email, status
             FROM clients
             WHERE client_email IS NOT NULL AND TRIM(client_email) != ''
             ORDER BY id ASC
             """
-        ).fetchall()
-    return [row_to_dict(r) for r in rows]
+        )
+    return rows
 
 
 @app.post("/api/gmail/sync")
@@ -223,12 +418,12 @@ def apply_gmail_sync(
     now = _utc_now_iso()
     counts = {"replied": 0, "sent": 0, "scheduled": 0, "drafted": 0, "updated": 0}
 
-    with get_connection() as conn:
+    with get_db() as db:
         for item in payload.items:
-            row = conn.execute(
+            row = db.fetchone(
                 "SELECT id, status, date_sent FROM clients WHERE id = ?",
                 (item.client_id,),
-            ).fetchone()
+            )
             if row is None:
                 continue
 
@@ -265,7 +460,7 @@ def apply_gmail_sync(
 
             if item.gmail_state != "None":
                 counts["updated"] += 1
-                conn.execute(
+                db.execute(
                     """
                     UPDATE clients
                     SET status = ?,
@@ -299,9 +494,9 @@ def apply_gmail_sync(
             f"{counts['sent']} sent · "
             f"{counts['replied']} replied"
         )
-        _set_setting(conn, "gmail_last_sync_at", now)
-        _set_setting(conn, "gmail_last_sync_summary", summary)
-        conn.commit()
+        _set_setting(db, "gmail_last_sync_at", now)
+        _set_setting(db, "gmail_last_sync_summary", summary)
+        db.commit()
 
     return {"ok": True, "synced_at": now, "summary": summary, **counts}
 
@@ -310,8 +505,8 @@ def apply_gmail_sync(
 
 @app.get("/api/batches", response_model=List[BatchOut])
 def list_batches() -> List[dict[str, Any]]:
-    with get_connection() as conn:
-        rows = conn.execute(
+    with get_db() as db:
+        rows = db.fetchall(
             """
             SELECT b.*, COUNT(c.id) AS client_count
             FROM batches b
@@ -319,8 +514,8 @@ def list_batches() -> List[dict[str, Any]]:
             GROUP BY b.id
             ORDER BY b.id ASC
             """
-        ).fetchall()
-    return [row_to_dict(r) for r in rows]
+        )
+    return rows
 
 
 @app.post("/api/batches", response_model=BatchOut, status_code=201)
@@ -329,19 +524,18 @@ def create_batch(payload: BatchCreate) -> dict[str, Any]:
     if not name:
         raise HTTPException(status_code=400, detail="Batch name cannot be empty.")
     now = _utc_now_iso()
-    with get_connection() as conn:
-        existing = conn.execute(
+    with get_db() as db:
+        existing = db.fetchone(
             "SELECT id FROM batches WHERE LOWER(name) = LOWER(?)", (name,)
-        ).fetchone()
+        )
         if existing is not None:
             raise HTTPException(
                 status_code=409, detail=f'A batch named "{name}" already exists.'
             )
-        cur = conn.execute(
+        batch_id = db.insert_returning_id(
             "INSERT INTO batches (name, created_at) VALUES (?, ?)", (name, now)
         )
-        batch_id = cur.lastrowid
-        conn.commit()
+        db.commit()
     return _get_batch_or_404(int(batch_id))
 
 
@@ -351,46 +545,46 @@ def update_batch(batch_id: int, payload: BatchUpdate) -> dict[str, Any]:
     name = payload.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Batch name cannot be empty.")
-    with get_connection() as conn:
-        conflict = conn.execute(
+    with get_db() as db:
+        conflict = db.fetchone(
             "SELECT id FROM batches WHERE LOWER(name) = LOWER(?) AND id != ?",
             (name, batch_id),
-        ).fetchone()
+        )
         if conflict is not None:
             raise HTTPException(
                 status_code=409, detail=f'A batch named "{name}" already exists.'
             )
-        conn.execute("UPDATE batches SET name = ? WHERE id = ?", (name, batch_id))
-        conn.commit()
+        db.execute("UPDATE batches SET name = ? WHERE id = ?", (name, batch_id))
+        db.commit()
     return _get_batch_or_404(batch_id)
 
 
 @app.delete("/api/batches/{batch_id}", status_code=204, response_class=Response)
 def delete_batch(batch_id: int) -> Response:
     _get_batch_or_404(batch_id)
-    with get_connection() as conn:
-        others = conn.execute(
+    with get_db() as db:
+        others = db.fetchall(
             "SELECT id FROM batches WHERE id != ? ORDER BY id ASC", (batch_id,)
-        ).fetchall()
+        )
         if not others:
             raise HTTPException(
                 status_code=400,
                 detail="Cannot delete the only remaining batch. Create another batch first.",
             )
         fallback_id = int(others[0]["id"])
-        conn.execute(
+        db.execute(
             "UPDATE clients SET batch_id = ?, updated_at = ? WHERE batch_id = ?",
             (fallback_id, _utc_now_iso(), batch_id),
         )
-        conn.execute("DELETE FROM batches WHERE id = ?", (batch_id,))
-        conn.commit()
+        db.execute("DELETE FROM batches WHERE id = ?", (batch_id,))
+        db.commit()
     return Response(status_code=204)
 
 
 # ── Clients API ──────────────────────────────────────────────────────────────
 
 def _auto_promote_due_scheduled_emails(
-    conn, tz_offset_minutes: Optional[int] = None
+    db, tz_offset_minutes: Optional[int] = None
 ) -> None:
     """Promote clients with status='Scheduled' to 'Sent' once their scheduled date & time hits."""
     offset_mins = 330 if tz_offset_minutes is None else tz_offset_minutes
@@ -398,7 +592,7 @@ def _auto_promote_due_scheduled_emails(
     now_local = datetime.now(local_tz).replace(tzinfo=None)
     now_utc = _utc_now_iso()
 
-    rows = conn.execute(
+    rows = db.fetchall(
         """
         SELECT id, scheduled_email_date, scheduled_email_time
         FROM clients
@@ -406,8 +600,9 @@ def _auto_promote_due_scheduled_emails(
           AND scheduled_email_date IS NOT NULL
           AND TRIM(scheduled_email_date) != ''
         """
-    ).fetchall()
+    )
 
+    changed = False
     for r in rows:
         sched_date = r["scheduled_email_date"]
         sched_time = (r["scheduled_email_time"] or "00:00").strip()
@@ -420,7 +615,7 @@ def _auto_promote_due_scheduled_emails(
                 continue
 
         if now_local >= sched_dt:
-            conn.execute(
+            db.execute(
                 """
                 UPDATE clients
                 SET status = 'Sent',
@@ -431,9 +626,10 @@ def _auto_promote_due_scheduled_emails(
                 """,
                 (sched_date, now_utc, now_utc, r["id"]),
             )
+            changed = True
 
     # Also promote scheduled follow-ups (Primary or Secondary) to Sent once date & time hits
-    fu_rows = conn.execute(
+    fu_rows = db.fetchall(
         """
         SELECT id, status, followup_scheduled_date, followup_scheduled_time
         FROM clients
@@ -441,7 +637,7 @@ def _auto_promote_due_scheduled_emails(
           AND followup_scheduled_date IS NOT NULL
           AND TRIM(followup_scheduled_date) != ''
         """
-    ).fetchall()
+    )
 
     for r in fu_rows:
         fu_date = r["followup_scheduled_date"]
@@ -456,7 +652,7 @@ def _auto_promote_due_scheduled_emails(
 
         if now_local >= fu_dt:
             new_status = "Followed Up" if r["status"] == "Sent" else r["status"]
-            conn.execute(
+            db.execute(
                 """
                 UPDATE clients
                 SET followup_status = 'Sent',
@@ -467,36 +663,35 @@ def _auto_promote_due_scheduled_emails(
                 """,
                 (new_status, fu_date, now_utc, r["id"]),
             )
-    conn.commit()
+            changed = True
+
+    if changed:
+        db.commit()
 
 
 @app.get("/api/clients", response_model=List[ClientOut])
 def list_clients(
     tz_offset: Optional[int] = Query(default=None),
 ) -> List[dict[str, Any]]:
-    with get_connection() as conn:
-        _auto_promote_due_scheduled_emails(conn, tz_offset)
-        rows = conn.execute(
-            f"{CLIENT_SELECT_SQL} ORDER BY c.date_sent DESC, c.id DESC"
-        ).fetchall()
-    return [row_to_dict(r) for r in rows]
+    with get_db() as db:
+        _auto_promote_due_scheduled_emails(db, tz_offset)
+        rows = db.fetchall(f"{CLIENT_SELECT_SQL} ORDER BY c.date_sent DESC, c.id DESC")
+    return rows
 
 
 @app.post("/api/clients", response_model=ClientOut, status_code=201)
 def create_client(payload: ClientCreate) -> dict[str, Any]:
     now = _utc_now_iso()
-    with get_connection() as conn:
+    with get_db() as db:
         target_batch_id = payload.batch_id
         if target_batch_id is not None:
-            b = conn.execute(
-                "SELECT id FROM batches WHERE id = ?", (target_batch_id,)
-            ).fetchone()
+            b = db.fetchone("SELECT id FROM batches WHERE id = ?", (target_batch_id,))
             if b is None:
                 raise HTTPException(status_code=400, detail="Selected batch not found.")
         else:
-            target_batch_id = _get_default_batch_id(conn)
+            target_batch_id = _get_default_batch_id(db)
 
-        cursor = conn.execute(
+        client_id = db.insert_returning_id(
             """
             INSERT INTO clients (
                 client_name, client_email, cc_email, bcc_email, company_name, demo_app_sent,
@@ -530,12 +725,9 @@ def create_client(payload: ClientCreate) -> dict[str, Any]:
                 now,
             ),
         )
-        client_id = cursor.lastrowid
-        conn.commit()
-        row = conn.execute(
-            f"{CLIENT_SELECT_SQL} WHERE c.id = ?", (client_id,)
-        ).fetchone()
-    return row_to_dict(row)
+        db.commit()
+        row = db.fetchone(f"{CLIENT_SELECT_SQL} WHERE c.id = ?", (client_id,))
+    return row  # type: ignore
 
 
 @app.post("/api/clients/bulk-move", response_model=List[ClientOut])
@@ -543,34 +735,34 @@ def bulk_move_clients(payload: BulkMoveRequest) -> List[dict[str, Any]]:
     _get_batch_or_404(payload.target_batch_id)
     now = _utc_now_iso()
     placeholders = ",".join("?" for _ in payload.client_ids)
-    with get_connection() as conn:
-        conn.execute(
+    with get_db() as db:
+        db.execute(
             f"UPDATE clients SET batch_id = ?, updated_at = ? WHERE id IN ({placeholders})",
             [payload.target_batch_id, now, *payload.client_ids],
         )
-        conn.commit()
-        rows = conn.execute(
+        db.commit()
+        rows = db.fetchall(
             f"{CLIENT_SELECT_SQL} WHERE c.id IN ({placeholders})",
             payload.client_ids,
-        ).fetchall()
-    return [row_to_dict(r) for r in rows]
+        )
+    return rows
 
 
 @app.post("/api/clients/bulk-delete", status_code=204, response_class=Response)
 def bulk_delete_clients(payload: BulkDeleteRequest) -> Response:
     placeholders = ",".join("?" for _ in payload.client_ids)
-    with get_connection() as conn:
-        rows = conn.execute(
+    with get_db() as db:
+        rows = db.fetchall(
             f"SELECT pdf_filename FROM clients WHERE id IN ({placeholders})",
             payload.client_ids,
-        ).fetchall()
+        )
         for r in rows:
             _delete_pdf_file(r["pdf_filename"])
-        conn.execute(
+        db.execute(
             f"DELETE FROM clients WHERE id IN ({placeholders})",
             payload.client_ids,
         )
-        conn.commit()
+        db.commit()
     return Response(status_code=204)
 
 
@@ -578,7 +770,7 @@ def bulk_delete_clients(payload: BulkDeleteRequest) -> Response:
 def bulk_update_clients(payload: BulkUpdateRequest) -> List[dict[str, Any]]:
     now = _utc_now_iso()
     updated_ids: List[int] = []
-    with get_connection() as conn:
+    with get_db() as db:
         for item in payload.items:
             updates = item.model_dump(exclude_unset=True, exclude={"id"})
             if not updates:
@@ -597,21 +789,26 @@ def bulk_update_clients(payload: BulkUpdateRequest) -> List[dict[str, Any]]:
                 if key in updates and isinstance(updates[key], str):
                     updates[key] = updates[key].strip()
 
+            if "is_archived" in updates:
+                is_arch = bool(updates["is_archived"])
+                updates["is_archived"] = 1 if is_arch else 0
+                updates["archived_at"] = now if is_arch else None
+
             updates["updated_at"] = now
             columns = ", ".join(f"{col} = ?" for col in updates.keys())
             values = list(updates.values()) + [item.id]
-            conn.execute(f"UPDATE clients SET {columns} WHERE id = ?", values)
+            db.execute(f"UPDATE clients SET {columns} WHERE id = ?", values)
             updated_ids.append(item.id)
 
-        conn.commit()
+        db.commit()
         if not updated_ids:
             return []
         placeholders = ",".join("?" for _ in updated_ids)
-        rows = conn.execute(
+        rows = db.fetchall(
             f"{CLIENT_SELECT_SQL} WHERE c.id IN ({placeholders})",
             updated_ids,
-        ).fetchall()
-    return [row_to_dict(r) for r in rows]
+        )
+    return rows
 
 
 @app.get("/api/clients/{client_id}", response_model=ClientOut)
@@ -649,22 +846,20 @@ def update_client(client_id: int, payload: ClientUpdate) -> dict[str, Any]:
     columns = ", ".join(f"{col} = ?" for col in updates.keys())
     values = list(updates.values()) + [client_id]
 
-    with get_connection() as conn:
-        conn.execute(f"UPDATE clients SET {columns} WHERE id = ?", values)
-        conn.commit()
-        row = conn.execute(
-            f"{CLIENT_SELECT_SQL} WHERE c.id = ?", (client_id,)
-        ).fetchone()
-    return row_to_dict(row)
+    with get_db() as db:
+        db.execute(f"UPDATE clients SET {columns} WHERE id = ?", values)
+        db.commit()
+        row = db.fetchone(f"{CLIENT_SELECT_SQL} WHERE c.id = ?", (client_id,))
+    return row  # type: ignore
 
 
 @app.delete("/api/clients/{client_id}", status_code=204, response_class=Response)
 def delete_client(client_id: int) -> Response:
     existing = _get_client_or_404(client_id)
     _delete_pdf_file(existing.get("pdf_filename"))
-    with get_connection() as conn:
-        conn.execute("DELETE FROM clients WHERE id = ?", (client_id,))
-        conn.commit()
+    with get_db() as db:
+        db.execute("DELETE FROM clients WHERE id = ?", (client_id,))
+        db.commit()
     return Response(status_code=204)
 
 
@@ -687,16 +882,15 @@ async def upload_client_pdf(client_id: int, file: UploadFile = File(...)) -> dic
     safe_company = re.sub(r"[^A-Za-z0-9]+", "_", existing["company_name"]).strip("_")[:30] or "client"
     safe_original = _sanitize_filename(original_name)
     stored_name = f"{client_id}_{safe_company}_{uuid.uuid4().hex[:8]}_{safe_original}"
-    PDF_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    target_path = PDF_UPLOAD_DIR / stored_name
-    target_path.write_bytes(content)
+
+    put_object_bytes(f"clients/{stored_name}", content, content_type="application/pdf")
 
     # Remove old PDF after writing new one
     _delete_pdf_file(existing.get("pdf_filename"))
 
     now = _utc_now_iso()
-    with get_connection() as conn:
-        conn.execute(
+    with get_db() as db:
+        db.execute(
             """
             UPDATE clients
             SET pdf_filename = ?, pdf_original_name = ?, pdf_uploaded_at = ?, updated_at = ?
@@ -704,28 +898,27 @@ async def upload_client_pdf(client_id: int, file: UploadFile = File(...)) -> dic
             """,
             (stored_name, original_name, now, now, client_id),
         )
-        conn.commit()
-        row = conn.execute(
-            f"{CLIENT_SELECT_SQL} WHERE c.id = ?", (client_id,)
-        ).fetchone()
-    return row_to_dict(row)
+        db.commit()
+        row = db.fetchone(f"{CLIENT_SELECT_SQL} WHERE c.id = ?", (client_id,))
+    return row  # type: ignore
 
 
 @app.get("/api/clients/{client_id}/pdf")
-def get_client_pdf(client_id: int, download: bool = Query(default=False)) -> FileResponse:
+def get_client_pdf(client_id: int, download: bool = Query(default=False)) -> Response:
     existing = _get_client_or_404(client_id)
     pdf_filename = existing.get("pdf_filename")
     if not pdf_filename:
         raise HTTPException(status_code=404, detail="No PDF attached to this client.")
 
-    target_path = (PDF_UPLOAD_DIR / pdf_filename).resolve()
-    if target_path.parent != PDF_UPLOAD_DIR.resolve() or not target_path.exists():
-        raise HTTPException(status_code=404, detail="PDF file not found on disk.")
+    result = get_object_bytes(f"clients/{Path(pdf_filename).name}")
+    if result is None:
+        raise HTTPException(status_code=404, detail="PDF file not found in storage.")
+    data, _ = result
 
     display_name = existing.get("pdf_original_name") or pdf_filename
     disposition = "attachment" if download else "inline"
-    return FileResponse(
-        path=target_path,
+    return Response(
+        content=data,
         media_type="application/pdf",
         headers={"Content-Disposition": f'{disposition}; filename="{display_name}"'},
     )
@@ -736,8 +929,8 @@ def delete_client_pdf(client_id: int) -> dict[str, Any]:
     existing = _get_client_or_404(client_id)
     _delete_pdf_file(existing.get("pdf_filename"))
     now = _utc_now_iso()
-    with get_connection() as conn:
-        conn.execute(
+    with get_db() as db:
+        db.execute(
             """
             UPDATE clients
             SET pdf_filename = NULL, pdf_original_name = NULL, pdf_uploaded_at = NULL, updated_at = ?
@@ -745,22 +938,17 @@ def delete_client_pdf(client_id: int) -> dict[str, Any]:
             """,
             (now, client_id),
         )
-        conn.commit()
-        row = conn.execute(
-            f"{CLIENT_SELECT_SQL} WHERE c.id = ?", (client_id,)
-        ).fetchone()
-    return row_to_dict(row)
+        db.commit()
+        row = db.fetchone(f"{CLIENT_SELECT_SQL} WHERE c.id = ?", (client_id,))
+    return row  # type: ignore
 
 
 @app.get("/api/export/csv")
 def export_clients_csv() -> StreamingResponse:
-    with get_connection() as conn:
-        rows = conn.execute(
-            f"{CLIENT_SELECT_SQL} ORDER BY c.date_sent DESC, c.id DESC"
-        ).fetchall()
+    with get_db() as db:
+        rows = db.fetchall(f"{CLIENT_SELECT_SQL} ORDER BY c.date_sent DESC, c.id DESC")
 
     buffer = io.StringIO()
-    # UTF-8 BOM so Excel on Windows opens special characters cleanly
     buffer.write("\ufeff")
     writer = csv.writer(buffer)
     writer.writerow(
@@ -787,8 +975,7 @@ def export_clients_csv() -> StreamingResponse:
         ]
     )
 
-    for row in rows:
-        item = row_to_dict(row)
+    for item in rows:
         days = _compute_days_without_reply(item["date_sent"], item["status"])
         writer.writerow(
             [
@@ -825,11 +1012,8 @@ def export_clients_csv() -> StreamingResponse:
 
 @app.get("/api/export/sheets")
 def export_clients_sheets() -> Response:
-    with get_connection() as conn:
-        rows = conn.execute(
-            "SELECT * FROM clients ORDER BY date_sent DESC, id DESC"
-        ).fetchall()
-    clients = [row_to_dict(r) for r in rows]
+    with get_db() as db:
+        clients = db.fetchall("SELECT * FROM clients ORDER BY date_sent DESC, id DESC")
     xlsx_bytes = build_styled_sheets_workbook(clients, _compute_days_without_reply)
     filename = f"Client_Outreach_Tracker_{date.today().isoformat()}.xlsx"
     return Response(
@@ -839,7 +1023,7 @@ def export_clients_sheets() -> Response:
     )
 
 
-# ── Vault API (Profiles/Links + 9 Document Vault Cards, up to 15 PDFs / 100 MB each) ──
+# ── Vault API (Profiles/Links + 9 Document Vault Cards) ──────────────────────
 
 MAX_VAULT_FILES_PER_FOLDER = 30
 MAX_VAULT_FILE_BYTES = 100 * 1024 * 1024  # 100 MB per file
@@ -853,38 +1037,18 @@ ALLOWED_IMAGE_MIMES = {
 }
 
 
-def _delete_vault_file_disk(stored_filename: Optional[str]) -> None:
+def _delete_vault_file_storage(stored_filename: Optional[str]) -> None:
     if not stored_filename:
         return
-    target = (VAULT_UPLOAD_DIR / stored_filename).resolve()
-    if target.parent == VAULT_UPLOAD_DIR.resolve() and target.exists():
-        try:
-            target.unlink()
-        except OSError:
-            pass
+    delete_object(f"vault/{Path(stored_filename).name}")
 
 
 @app.get("/api/vault")
 def get_vault() -> dict[str, Any]:
-    with get_connection() as conn:
-        links = [
-            row_to_dict(r)
-            for r in conn.execute(
-                "SELECT * FROM vault_links ORDER BY sort_order ASC, id ASC"
-            ).fetchall()
-        ]
-        folders_raw = [
-            row_to_dict(r)
-            for r in conn.execute(
-                "SELECT * FROM vault_folders ORDER BY slot_index ASC"
-            ).fetchall()
-        ]
-        files_raw = [
-            row_to_dict(r)
-            for r in conn.execute(
-                "SELECT * FROM vault_files ORDER BY uploaded_at DESC, id DESC"
-            ).fetchall()
-        ]
+    with get_db() as db:
+        links = db.fetchall("SELECT * FROM vault_links ORDER BY sort_order ASC, id ASC")
+        folders_raw = db.fetchall("SELECT * FROM vault_folders ORDER BY slot_index ASC")
+        files_raw = db.fetchall("SELECT * FROM vault_files ORDER BY uploaded_at DESC, id DESC")
 
     files_by_folder: dict[int, List[dict[str, Any]]] = {}
     for f in files_raw:
@@ -917,7 +1081,6 @@ def _extract_youtube_video_id(url: str) -> Optional[str]:
 
 
 def _fetch_youtube_channel_banner(url: str) -> str:
-    """Best-effort fetch of a YouTube channel's banner image (or avatar og:image fallback)."""
     if not url or "youtube.com" not in url.lower():
         return ""
     try:
@@ -931,7 +1094,6 @@ def _fetch_youtube_channel_banner(url: str) -> str:
         with urllib.request.urlopen(req, timeout=4) as resp:
             html = resp.read(500_000).decode("utf-8", errors="ignore")
 
-        # 1. Try YouTube channel banner URL inside ytInitialData
         banner_match = re.search(
             r'"imageBannerViewModel":\{"image":\{"sources":\[\{"url":"(https://yt3\.googleusercontent\.com/[^"]+)"',
             html,
@@ -944,7 +1106,6 @@ def _fetch_youtube_channel_banner(url: str) -> str:
         if banner_match:
             return banner_match.group(1).replace("\\u0026", "&")
 
-        # 2. Fallback to og:image (channel avatar)
         og_match = re.search(
             r'<meta\s+property="og:image"\s+content="(https://[^"]+)"', html
         )
@@ -971,11 +1132,10 @@ def _resolve_link_image(category: str, url: str, provided_image: str) -> str:
 def create_vault_link(payload: VaultLinkCreate) -> dict[str, Any]:
     now = _utc_now_iso()
     resolved_img = _resolve_link_image(payload.category, payload.url.strip(), payload.image_url)
-    with get_connection() as conn:
-        max_order = conn.execute(
-            "SELECT COALESCE(MAX(sort_order), 0) AS m FROM vault_links"
-        ).fetchone()["m"]
-        cur = conn.execute(
+    with get_db() as db:
+        max_row = db.fetchone("SELECT COALESCE(MAX(sort_order), 0) AS m FROM vault_links")
+        max_order = int(max_row["m"]) if max_row else 0
+        link_id = db.insert_returning_id(
             """
             INSERT INTO vault_links (label, category, url, notes, image_url, sort_order, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -986,25 +1146,20 @@ def create_vault_link(payload: VaultLinkCreate) -> dict[str, Any]:
                 payload.url.strip(),
                 payload.notes.strip(),
                 resolved_img,
-                int(max_order) + 1,
+                max_order + 1,
                 now,
             ),
         )
-        link_id = cur.lastrowid
-        conn.commit()
-        row = conn.execute(
-            "SELECT * FROM vault_links WHERE id = ?", (link_id,)
-        ).fetchone()
-    return row_to_dict(row)
+        db.commit()
+        row = db.fetchone("SELECT * FROM vault_links WHERE id = ?", (link_id,))
+    return row  # type: ignore
 
 
 @app.patch("/api/vault/links/{link_id}")
 def update_vault_link(link_id: int, payload: VaultLinkUpdate) -> dict[str, Any]:
     updates = payload.model_dump(exclude_unset=True)
-    with get_connection() as conn:
-        existing = conn.execute(
-            "SELECT * FROM vault_links WHERE id = ?", (link_id,)
-        ).fetchone()
+    with get_db() as db:
+        existing = db.fetchone("SELECT * FROM vault_links WHERE id = ?", (link_id,))
         if existing is None:
             raise HTTPException(status_code=404, detail="Vault link not found.")
         if updates:
@@ -1012,7 +1167,6 @@ def update_vault_link(link_id: int, payload: VaultLinkUpdate) -> dict[str, Any]:
                 if k in updates and isinstance(updates[k], str):
                     updates[k] = updates[k].strip()
 
-            # Auto-resolve thumbnail/banner if URL changed and no custom image_url was given
             final_cat = updates.get("category", existing["category"])
             final_url = updates.get("url", existing["url"])
             if "url" in updates and not updates.get("image_url"):
@@ -1021,77 +1175,72 @@ def update_vault_link(link_id: int, payload: VaultLinkUpdate) -> dict[str, Any]:
                     updates["image_url"] = auto_img
 
             cols = ", ".join(f"{col} = ?" for col in updates.keys())
-            conn.execute(
+            db.execute(
                 f"UPDATE vault_links SET {cols} WHERE id = ?",
                 list(updates.values()) + [link_id],
             )
-            conn.commit()
-        row = conn.execute(
-            "SELECT * FROM vault_links WHERE id = ?", (link_id,)
-        ).fetchone()
-    return row_to_dict(row)
+            db.commit()
+        row = db.fetchone("SELECT * FROM vault_links WHERE id = ?", (link_id,))
+    return row  # type: ignore
 
 
 @app.post("/api/vault/links/{link_id}/image")
 async def upload_vault_link_image(
     link_id: int, file: UploadFile = File(...)
 ) -> dict[str, Any]:
-    with get_connection() as conn:
-        existing = conn.execute(
-            "SELECT * FROM vault_links WHERE id = ?", (link_id,)
-        ).fetchone()
+    with get_db() as db:
+        existing = db.fetchone("SELECT * FROM vault_links WHERE id = ?", (link_id,))
         if existing is None:
             raise HTTPException(status_code=404, detail="Vault link not found.")
 
     orig = file.filename or "image.png"
     ext = Path(orig).suffix.lower()
-    if ext not in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+    if ext not in ALLOWED_IMAGE_MIMES:
         raise HTTPException(status_code=400, detail="Only PNG, JPG, WEBP, or GIF images are allowed.")
 
     content = await file.read()
     if not content or len(content) > 10 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="Image must be under 10 MB.")
 
-    VAULT_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     stored = f"linkimg_{link_id}_{uuid.uuid4().hex[:8]}{ext}"
-    (VAULT_UPLOAD_DIR / stored).write_bytes(content)
+    put_object_bytes(f"link-images/{stored}", content, content_type=ALLOWED_IMAGE_MIMES[ext])
     image_url = f"/api/vault/link-images/{stored}"
 
-    with get_connection() as conn:
-        conn.execute(
-            "UPDATE vault_links SET image_url = ? WHERE id = ?", (image_url, link_id)
-        )
-        conn.commit()
-        row = conn.execute(
-            "SELECT * FROM vault_links WHERE id = ?", (link_id,)
-        ).fetchone()
-    return row_to_dict(row)
+    with get_db() as db:
+        db.execute("UPDATE vault_links SET image_url = ? WHERE id = ?", (image_url, link_id))
+        db.commit()
+        row = db.fetchone("SELECT * FROM vault_links WHERE id = ?", (link_id,))
+    return row  # type: ignore
 
 
 @app.get("/api/vault/link-images/{filename}")
-def get_vault_link_image(filename: str) -> FileResponse:
+def get_vault_link_image(filename: str) -> Response:
     safe_name = Path(filename).name
-    target = (VAULT_UPLOAD_DIR / safe_name).resolve()
-    if target.parent != VAULT_UPLOAD_DIR.resolve() or not target.exists():
+    result = get_object_bytes(f"link-images/{safe_name}")
+    if result is None:
+        # Check migrated legacy vault/ prefix as fallback
+        result = get_object_bytes(f"vault/{safe_name}")
+    if result is None:
         raise HTTPException(status_code=404, detail="Image not found.")
-    return FileResponse(path=target)
+    data, ctype = result
+    ext = Path(safe_name).suffix.lower()
+    mime = ALLOWED_IMAGE_MIMES.get(ext, ctype)
+    return Response(content=data, media_type=mime)
 
 
 @app.delete("/api/vault/links/{link_id}", status_code=204, response_class=Response)
 def delete_vault_link(link_id: int) -> Response:
-    with get_connection() as conn:
-        conn.execute("DELETE FROM vault_links WHERE id = ?", (link_id,))
-        conn.commit()
+    with get_db() as db:
+        db.execute("DELETE FROM vault_links WHERE id = ?", (link_id,))
+        db.commit()
     return Response(status_code=204)
 
 
 @app.patch("/api/vault/folders/{folder_id}")
 def update_vault_folder(folder_id: int, payload: VaultFolderUpdate) -> dict[str, Any]:
     updates = payload.model_dump(exclude_unset=True)
-    with get_connection() as conn:
-        existing = conn.execute(
-            "SELECT * FROM vault_folders WHERE id = ?", (folder_id,)
-        ).fetchone()
+    with get_db() as db:
+        existing = db.fetchone("SELECT * FROM vault_folders WHERE id = ?", (folder_id,))
         if existing is None:
             raise HTTPException(status_code=404, detail="Vault folder not found.")
         if updates:
@@ -1099,21 +1248,17 @@ def update_vault_folder(folder_id: int, payload: VaultFolderUpdate) -> dict[str,
                 if k in updates and isinstance(updates[k], str):
                     updates[k] = updates[k].strip()
             cols = ", ".join(f"{col} = ?" for col in updates.keys())
-            conn.execute(
+            db.execute(
                 f"UPDATE vault_folders SET {cols} WHERE id = ?",
                 list(updates.values()) + [folder_id],
             )
-            conn.commit()
-        folder = row_to_dict(
-            conn.execute("SELECT * FROM vault_folders WHERE id = ?", (folder_id,)).fetchone()
+            db.commit()
+        folder = db.fetchone("SELECT * FROM vault_folders WHERE id = ?", (folder_id,))
+        assert folder is not None
+        folder["files"] = db.fetchall(
+            "SELECT * FROM vault_files WHERE folder_id = ? ORDER BY uploaded_at DESC, id DESC",
+            (folder_id,),
         )
-        folder["files"] = [
-            row_to_dict(r)
-            for r in conn.execute(
-                "SELECT * FROM vault_files WHERE folder_id = ? ORDER BY uploaded_at DESC, id DESC",
-                (folder_id,),
-            ).fetchall()
-        ]
     return folder
 
 
@@ -1121,16 +1266,14 @@ def update_vault_folder(folder_id: int, payload: VaultFolderUpdate) -> dict[str,
 async def upload_vault_file(
     folder_id: int, file: UploadFile = File(...)
 ) -> dict[str, Any]:
-    with get_connection() as conn:
-        folder = conn.execute(
-            "SELECT * FROM vault_folders WHERE id = ?", (folder_id,)
-        ).fetchone()
+    with get_db() as db:
+        folder = db.fetchone("SELECT * FROM vault_folders WHERE id = ?", (folder_id,))
         if folder is None:
             raise HTTPException(status_code=404, detail="Vault folder not found.")
-        count = conn.execute(
+        cnt_row = db.fetchone(
             "SELECT COUNT(*) AS cnt FROM vault_files WHERE folder_id = ?", (folder_id,)
-        ).fetchone()["cnt"]
-        if int(count) >= MAX_VAULT_FILES_PER_FOLDER:
+        )
+        if int(cnt_row["cnt"] if cnt_row else 0) >= MAX_VAULT_FILES_PER_FOLDER:
             raise HTTPException(
                 status_code=400,
                 detail=f"This vault card already has {MAX_VAULT_FILES_PER_FOLDER} items (maximum).",
@@ -1161,18 +1304,18 @@ async def upload_vault_file(
             detail="Only PDFs and images (PNG, JPG, WEBP, GIF) are supported.",
         )
 
-    VAULT_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     safe_base = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(original_name).name).strip("._")[:100] or f"file{ext}"
     if not safe_base.lower().endswith(ext):
         safe_base = f"{safe_base}{ext}"
     stored_name = f"v{folder_id}_{uuid.uuid4().hex[:10]}_{safe_base}"
-    target_path = VAULT_UPLOAD_DIR / stored_name
 
-    # Stream file in 1 MB chunks to handle large files cleanly up to 100 MB
+    # Stream file into temp file in 1 MB chunks to validate up to 100 MB cleanly
     total_bytes = 0
     first_chunk_checked = False
+    tmp_path: Optional[Path] = None
     try:
-        with target_path.open("wb") as out_f:
+        with tempfile.NamedTemporaryFile(delete=False) as tmp:
+            tmp_path = Path(tmp.name)
             while True:
                 chunk = await file.read(1024 * 1024)
                 if not chunk:
@@ -1189,18 +1332,22 @@ async def upload_vault_file(
                         status_code=400,
                         detail=f"File exceeds {MAX_VAULT_FILE_BYTES // (1024 * 1024)} MB limit.",
                     )
-                out_f.write(chunk)
-    except HTTPException:
-        _delete_vault_file_disk(stored_name)
-        raise
+                tmp.write(chunk)
 
-    if total_bytes == 0:
-        _delete_vault_file_disk(stored_name)
-        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+        if total_bytes == 0:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+        put_object_file(f"vault/{stored_name}", tmp_path, content_type=mime_type)
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
     now = _utc_now_iso()
-    with get_connection() as conn:
-        cur = conn.execute(
+    with get_db() as db:
+        file_id = db.insert_returning_id(
             """
             INSERT INTO vault_files (
                 folder_id, stored_filename, original_name, file_size_bytes,
@@ -1209,12 +1356,9 @@ async def upload_vault_file(
             """,
             (folder_id, stored_name, original_name, total_bytes, item_type, mime_type, now),
         )
-        file_id = cur.lastrowid
-        conn.commit()
-        row = conn.execute(
-            "SELECT * FROM vault_files WHERE id = ?", (file_id,)
-        ).fetchone()
-    return row_to_dict(row)
+        db.commit()
+        row = db.fetchone("SELECT * FROM vault_files WHERE id = ?", (file_id,))
+    return row  # type: ignore
 
 
 @app.post("/api/vault/folders/{folder_id}/links", status_code=201)
@@ -1228,22 +1372,20 @@ def add_vault_folder_link(
         url = f"https://{url}"
     title = payload.title.strip() or url
 
-    with get_connection() as conn:
-        folder = conn.execute(
-            "SELECT id FROM vault_folders WHERE id = ?", (folder_id,)
-        ).fetchone()
+    with get_db() as db:
+        folder = db.fetchone("SELECT id FROM vault_folders WHERE id = ?", (folder_id,))
         if folder is None:
             raise HTTPException(status_code=404, detail="Vault folder not found.")
-        count = conn.execute(
+        cnt_row = db.fetchone(
             "SELECT COUNT(*) AS cnt FROM vault_files WHERE folder_id = ?", (folder_id,)
-        ).fetchone()["cnt"]
-        if int(count) >= MAX_VAULT_FILES_PER_FOLDER:
+        )
+        if int(cnt_row["cnt"] if cnt_row else 0) >= MAX_VAULT_FILES_PER_FOLDER:
             raise HTTPException(
                 status_code=400,
                 detail=f"This vault card already has {MAX_VAULT_FILES_PER_FOLDER} items (maximum).",
             )
         now = _utc_now_iso()
-        cur = conn.execute(
+        file_id = db.insert_returning_id(
             """
             INSERT INTO vault_files (
                 folder_id, stored_filename, original_name, file_size_bytes,
@@ -1252,32 +1394,29 @@ def add_vault_folder_link(
             """,
             (folder_id, title, url, now),
         )
-        file_id = cur.lastrowid
-        conn.commit()
-        row = conn.execute(
-            "SELECT * FROM vault_files WHERE id = ?", (file_id,)
-        ).fetchone()
-    return row_to_dict(row)
+        db.commit()
+        row = db.fetchone("SELECT * FROM vault_files WHERE id = ?", (file_id,))
+    return row  # type: ignore
 
 
 @app.get("/api/vault/files/{file_id}")
-def get_vault_file(file_id: int, download: bool = Query(default=False)) -> FileResponse:
-    with get_connection() as conn:
-        row = conn.execute(
-            "SELECT * FROM vault_files WHERE id = ?", (file_id,)
-        ).fetchone()
-    if row is None:
+def get_vault_file(file_id: int, download: bool = Query(default=False)) -> Response:
+    with get_db() as db:
+        item = db.fetchone("SELECT * FROM vault_files WHERE id = ?", (file_id,))
+    if item is None:
         raise HTTPException(status_code=404, detail="Vault file not found.")
-    item = row_to_dict(row)
     if not item.get("stored_filename"):
         raise HTTPException(status_code=400, detail="This vault item is a link, not a file.")
-    target_path = (VAULT_UPLOAD_DIR / item["stored_filename"]).resolve()
-    if target_path.parent != VAULT_UPLOAD_DIR.resolve() or not target_path.exists():
-        raise HTTPException(status_code=404, detail="File not found on disk.")
+
+    result = get_object_bytes(f"vault/{Path(item['stored_filename']).name}")
+    if result is None:
+        raise HTTPException(status_code=404, detail="File not found in storage.")
+    data, _ = result
+
     disposition = "attachment" if download else "inline"
     mime = item.get("mime_type") or "application/pdf"
-    return FileResponse(
-        path=target_path,
+    return Response(
+        content=data,
         media_type=mime,
         headers={"Content-Disposition": f'{disposition}; filename="{item["original_name"]}"'},
     )
@@ -1285,14 +1424,12 @@ def get_vault_file(file_id: int, download: bool = Query(default=False)) -> FileR
 
 @app.delete("/api/vault/files/{file_id}", status_code=204, response_class=Response)
 def delete_vault_file(file_id: int) -> Response:
-    with get_connection() as conn:
-        row = conn.execute(
-            "SELECT stored_filename FROM vault_files WHERE id = ?", (file_id,)
-        ).fetchone()
+    with get_db() as db:
+        row = db.fetchone("SELECT stored_filename FROM vault_files WHERE id = ?", (file_id,))
         if row is not None:
-            _delete_vault_file_disk(row["stored_filename"])
-            conn.execute("DELETE FROM vault_files WHERE id = ?", (file_id,))
-            conn.commit()
+            _delete_vault_file_storage(row["stored_filename"])
+            db.execute("DELETE FROM vault_files WHERE id = ?", (file_id,))
+            db.commit()
     return Response(status_code=204)
 
 
