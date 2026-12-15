@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   Archive,
   Ban,
   BarChart3,
   CalendarClock,
+  Clock,
   DollarSign,
   Layers,
   Linkedin,
@@ -28,6 +29,8 @@ import {
   formatTime12h,
   getDaysWithoutReply,
   getTodayIso,
+  getTomorrowIso,
+  isScheduledTimeDue,
 } from "../utils";
 
 interface DashboardPageProps {
@@ -299,6 +302,16 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   batches,
 }) => {
   const [selectedBatchFilter, setSelectedBatchFilter] = useState<string>("all");
+  const [scheduleLogFilter, setScheduleLogFilter] = useState<
+    "all" | "upcoming" | "past"
+  >("all");
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  // Live 15-second clock tick so the Daily Schedule Log updates the moment any scheduled email's time hits
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const analytics = useMemo(() => {
     const active = clients.filter((c) => !c.is_archived);
@@ -512,6 +525,133 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     };
   }, [clients, batches]);
 
+  const scheduleLog = useMemo(() => {
+    const now = new Date(nowMs);
+    const todayIso = getTodayIso();
+    const tomorrowIso = getTomorrowIso();
+
+    const byDate = new Map<string, { scheduled: number; sent: number }>();
+    const bump = (iso: string, field: "scheduled" | "sent") => {
+      if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return;
+      const entry = byDate.get(iso) || { scheduled: 0, sent: 0 };
+      entry[field] += 1;
+      byDate.set(iso, entry);
+    };
+
+    // Always show Today even if 0 emails yet
+    byDate.set(todayIso, { scheduled: 0, sent: 0 });
+
+    const activeEmailClients = clients.filter(
+      (c) =>
+        !c.is_archived &&
+        (c.channel || "email") === "email" &&
+        c.status !== "Declined"
+    );
+
+    for (const c of activeEmailClients) {
+      if (c.status === "Scheduled" && c.scheduled_email_date) {
+        if (isScheduledTimeDue(c.scheduled_email_date, c.scheduled_email_time)) {
+          bump(c.scheduled_email_date, "sent");
+        } else {
+          bump(c.scheduled_email_date, "scheduled");
+        }
+      } else if (SENT_STATUSES.has(c.status)) {
+        const sendIso = c.date_sent || c.scheduled_email_date || "";
+        if (sendIso) bump(sendIso, "sent");
+      }
+
+      // Also track scheduled follow-up emails on their scheduled date
+      if (c.followup_status === "Scheduled" && c.followup_scheduled_date) {
+        if (
+          isScheduledTimeDue(
+            c.followup_scheduled_date,
+            c.followup_scheduled_time
+          )
+        ) {
+          bump(c.followup_scheduled_date, "sent");
+        } else {
+          bump(c.followup_scheduled_date, "scheduled");
+        }
+      }
+    }
+
+    const rows = Array.from(byDate.entries())
+      .map(([iso, counts]) => {
+        const dt = new Date(`${iso}T12:00:00`);
+        const dayName = dt.toLocaleDateString("en-US", { weekday: "long" });
+        const dateLabel = dt.toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+        });
+        const total = counts.scheduled + counts.sent;
+        return {
+          iso,
+          dateLabel,
+          dayName,
+          isToday: iso === todayIso,
+          isTomorrow: iso === tomorrowIso,
+          isFuture: iso > todayIso,
+          scheduled: counts.scheduled,
+          sent: counts.sent,
+          total,
+        };
+      })
+      .sort((a, b) => b.iso.localeCompare(a.iso));
+
+    const activeDays = rows.filter((r) => r.total > 0);
+    const totalEmailsAcrossDays = activeDays.reduce((s, r) => s + r.total, 0);
+    const avgPerActiveDay =
+      activeDays.length > 0
+        ? Math.round((totalEmailsAcrossDays / activeDays.length) * 10) / 10
+        : 0;
+
+    const todayRow = rows.find((r) => r.isToday) || {
+      iso: todayIso,
+      scheduled: 0,
+      sent: 0,
+      total: 0,
+    };
+    const tomorrowRow = rows.find((r) => r.isTomorrow) || {
+      iso: tomorrowIso,
+      scheduled: 0,
+      sent: 0,
+      total: 0,
+    };
+    const totalQueuedUpcoming = rows.reduce((s, r) => s + r.scheduled, 0);
+    const totalSentAllDays = rows.reduce((s, r) => s + r.sent, 0);
+    const liveClockLabel = now.toLocaleString("en-US", {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    });
+
+    return {
+      rows,
+      activeDaysCount: activeDays.length,
+      avgPerActiveDay,
+      todayRow,
+      tomorrowRow,
+      totalQueuedUpcoming,
+      totalSentAllDays,
+      liveClockLabel,
+      todayIso,
+    };
+  }, [clients, nowMs]);
+
+  const visibleScheduleRows = useMemo(() => {
+    if (scheduleLogFilter === "upcoming") {
+      return scheduleLog.rows.filter((r) => r.iso >= scheduleLog.todayIso);
+    }
+    if (scheduleLogFilter === "past") {
+      return scheduleLog.rows.filter((r) => r.iso <= scheduleLog.todayIso);
+    }
+    return scheduleLog.rows;
+  }, [scheduleLog, scheduleLogFilter]);
+
   const visibleBatches =
     selectedBatchFilter === "all"
       ? analytics.batchStats
@@ -627,6 +767,270 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           <p className="mt-0.5 text-[11px] font-semibold text-emerald-600">
             {analytics.accepted} won · {formatCurrency(analytics.acceptedRevenue)}
           </p>
+        </div>
+      </div>
+
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {/* DAILY EMAIL SCHEDULE & SEND LOG (LIVE CLOCK AUTO-UPDATING)          */}
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      <div className="space-y-4 rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-violet-600 text-white shadow-sm">
+              <CalendarClock className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-semibold text-slate-900">
+                  Daily Schedule & Send Log
+                </h2>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                  <Clock className="h-3 w-3" />
+                  Live · {scheduleLog.liveClockLabel}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500">
+                Tracks scheduled vs. sent emails per day and updates automatically the moment each email&apos;s scheduled time hits.
+              </p>
+            </div>
+          </div>
+
+          <div className="inline-flex rounded-2xl bg-slate-100 p-1 ring-1 ring-inset ring-slate-200/70">
+            {(
+              [
+                { id: "all", label: "All Days" },
+                { id: "upcoming", label: "Today & Upcoming" },
+                { id: "past", label: "Past & Today" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setScheduleLogFilter(opt.id)}
+                className={`rounded-xl px-3 py-1 text-xs font-semibold transition ${
+                  scheduleLogFilter === opt.id
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Daily Consistency Summary Strip */}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded-2xl bg-indigo-50/70 p-3.5 ring-1 ring-indigo-200/60">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-indigo-700">
+              Daily Average
+            </div>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className="text-2xl font-bold text-indigo-950">
+                {scheduleLog.avgPerActiveDay}
+              </span>
+              <span className="text-xs font-medium text-indigo-700">
+                emails / day
+              </span>
+            </div>
+            <div className="mt-0.5 text-[11px] text-indigo-600/80">
+              Across {scheduleLog.activeDaysCount} active sending day
+              {scheduleLog.activeDaysCount === 1 ? "" : "s"}
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-emerald-50/70 p-3.5 ring-1 ring-emerald-200/60">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">
+              Today&apos;s Total
+            </div>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className="text-2xl font-bold text-emerald-950">
+                {scheduleLog.todayRow.total}
+              </span>
+              <span className="text-xs font-medium text-emerald-700">
+                emails
+              </span>
+            </div>
+            <div className="mt-0.5 text-[11px] text-emerald-700/90">
+              {scheduleLog.todayRow.sent} sent · {scheduleLog.todayRow.scheduled}{" "}
+              still scheduled
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-violet-50/70 p-3.5 ring-1 ring-violet-200/60">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-violet-700">
+              Tomorrow&apos;s Queue
+            </div>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className="text-2xl font-bold text-violet-950">
+                {scheduleLog.tomorrowRow.scheduled}
+              </span>
+              <span className="text-xs font-medium text-violet-700">
+                scheduled
+              </span>
+            </div>
+            <div className="mt-0.5 text-[11px] text-violet-700/80">
+              {scheduleLog.tomorrowRow.total > 0
+                ? `${scheduleLog.tomorrowRow.total} total planned`
+                : "No emails queued for tomorrow yet"}
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-slate-50 p-3.5 ring-1 ring-slate-200/80">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+              All Upcoming Queued
+            </div>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className="text-2xl font-bold text-slate-900">
+                {scheduleLog.totalQueuedUpcoming}
+              </span>
+              <span className="text-xs font-medium text-slate-500">
+                waiting
+              </span>
+            </div>
+            <div className="mt-0.5 text-[11px] text-slate-500">
+              {scheduleLog.totalSentAllDays} total sent logged
+            </div>
+          </div>
+        </div>
+
+        {/* Date-by-Date Schedule Log Table */}
+        <div className="overflow-x-auto rounded-2xl border border-slate-200/80">
+          <table className="min-w-full divide-y divide-slate-200/80 text-left text-xs">
+            <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <tr>
+                <th className="px-4 py-3">Date</th>
+                <th className="px-4 py-3">Day</th>
+                <th className="px-4 py-3 text-right">Scheduled (Queued)</th>
+                <th className="px-4 py-3 text-right">Sent on Day</th>
+                <th className="px-4 py-3 text-right">Total for Day</th>
+                <th className="px-4 py-3">Progress & Daily Pace</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 bg-white">
+              {visibleScheduleRows.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={6}
+                    className="px-4 py-8 text-center text-xs text-slate-400"
+                  >
+                    No scheduled or sent emails in this date range yet.
+                  </td>
+                </tr>
+              ) : (
+                visibleScheduleRows.map((row) => {
+                  const sentPct =
+                    row.total > 0 ? Math.round((row.sent / row.total) * 100) : 0;
+                  const schedPct =
+                    row.total > 0
+                      ? Math.round((row.scheduled / row.total) * 100)
+                      : 0;
+                  const vsAvg =
+                    scheduleLog.avgPerActiveDay > 0
+                      ? row.total >= scheduleLog.avgPerActiveDay
+                        ? "on_pace"
+                        : row.total > 0
+                        ? "below_avg"
+                        : "empty"
+                      : "empty";
+
+                  return (
+                    <tr
+                      key={row.iso}
+                      className={`transition-colors ${
+                        row.isToday
+                          ? "bg-blue-50/45 hover:bg-blue-50/70"
+                          : "hover:bg-slate-50/70"
+                      }`}
+                    >
+                      <td className="whitespace-nowrap px-4 py-3 font-semibold text-slate-900">
+                        <div className="flex items-center gap-2">
+                          <span>{row.dateLabel}</span>
+                          {row.isToday && (
+                            <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[10px] font-semibold text-white">
+                              Today
+                            </span>
+                          )}
+                          {row.isTomorrow && (
+                            <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold text-violet-700">
+                              Tomorrow
+                            </span>
+                          )}
+                          {row.isFuture && !row.isTomorrow && (
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                              Upcoming
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-slate-600">
+                        {row.dayName}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
+                        <span
+                          className={`inline-flex min-w-[2.25rem] justify-center rounded-full px-2 py-0.5 font-semibold ${
+                            row.scheduled > 0
+                              ? "bg-violet-50 text-violet-700 ring-1 ring-inset ring-violet-200"
+                              : "text-slate-400"
+                          }`}
+                        >
+                          {row.scheduled}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
+                        <span
+                          className={`inline-flex min-w-[2.25rem] justify-center rounded-full px-2 py-0.5 font-semibold ${
+                            row.sent > 0
+                              ? "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200"
+                              : "text-slate-400"
+                          }`}
+                        >
+                          {row.sent}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right font-bold text-slate-900">
+                        {row.total}
+                      </td>
+                      <td className="min-w-[190px] px-4 py-3">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
+                            {row.sent > 0 && (
+                              <div
+                                className="h-full bg-emerald-500 transition-all duration-500"
+                                style={{ width: `${sentPct}%` }}
+                                title={`${row.sent} sent`}
+                              />
+                            )}
+                            {row.scheduled > 0 && (
+                              <div
+                                className="h-full bg-violet-400 transition-all duration-500"
+                                style={{ width: `${schedPct}%` }}
+                                title={`${row.scheduled} scheduled`}
+                              />
+                            )}
+                          </div>
+                          {vsAvg === "on_pace" ? (
+                            <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                              On Pace
+                            </span>
+                          ) : vsAvg === "below_avg" ? (
+                            <span className="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+                              Below Avg
+                            </span>
+                          ) : (
+                            <span className="shrink-0 text-[10px] text-slate-400">
+                              —
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
 
