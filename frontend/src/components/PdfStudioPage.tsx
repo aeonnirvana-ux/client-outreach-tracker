@@ -8,10 +8,12 @@ import {
   FileSignature,
   FileSpreadsheet,
   FileText,
+  Gift,
   Paperclip,
   Plus,
   Printer,
   Receipt,
+  ShieldCheck,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -29,7 +31,7 @@ interface PdfStudioPageProps {
   onNotify: (message: string, type?: "success" | "error") => void;
 }
 
-type DocTemplate = "proposal" | "pricing" | "invoice" | "sow";
+type DocTemplate = "proposal" | "pricing" | "invoice" | "sow" | "nda" | "referral";
 type CurrencyCode = "USD" | "INR";
 
 interface LineItem {
@@ -77,6 +79,20 @@ const TEMPLATE_META: Record<
     badge: "STATEMENT OF WORK & AGREEMENT",
     defaultCover: true,
     icon: <FileSignature className="h-4 w-4" />,
+  },
+  nda: {
+    label: "Mutual NDA",
+    short: "NDA",
+    badge: "MUTUAL NON-DISCLOSURE AGREEMENT",
+    defaultCover: true,
+    icon: <ShieldCheck className="h-4 w-4" />,
+  },
+  referral: {
+    label: "Client Referral Credit",
+    short: "Referral",
+    badge: "CLIENT REFERRAL PARTNER PROGRAM",
+    defaultCover: true,
+    icon: <Gift className="h-4 w-4" />,
   },
 };
 
@@ -218,6 +234,40 @@ export const PdfStudioPage: React.FC<PdfStudioPageProps> = ({
     "Founder & Proprietor, AEON NIRVANA™"
   );
 
+  // NDA Editable Fields
+  const [ndaPurpose, setNdaPurpose] = useState<string>(
+    "Evaluating, designing, developing, and deploying custom software, white-label platforms, and related technical services between AEON NIRVANA™ and the Client."
+  );
+  const [ndaTerm, setNdaTerm] = useState<string>("2 Years from Effective Date");
+  const [ndaJurisdiction, setNdaJurisdiction] = useState<string>(
+    "Maharashtra, India (or mutually agreed online arbitration)"
+  );
+  const [ndaAdditionalTerms, setNdaAdditionalTerms] = useState<string>(
+    "Upon written request or termination of discussions, each party shall promptly return or permanently destroy all Confidential Information received from the other party."
+  );
+
+  // Referral Program Editable Fields ($1,000 / $2,000 customizable inserts)
+  const [refStandardCredit, setRefStandardCredit] = useState<number>(1000);
+  const [refEnterpriseCredit, setRefEnterpriseCredit] = useState<number>(2000);
+  const [refStandardTierLabel, setRefStandardTierLabel] = useState<string>(
+    "Standard / White-Label Platform Referral"
+  );
+  const [refEnterpriseTierLabel, setRefEnterpriseTierLabel] = useState<string>(
+    "Enterprise / Custom Portal Referral"
+  );
+  const [refCode, setRefCode] = useState<string>("AEON-REF-PARTNER");
+  const [refEligibleUses, setRefEligibleUses] = useState<string>(
+    [
+      "Custom workflow modules, dashboards & role-based portal features tailored to your team",
+      "Third-party API, CRM, HRIS, Payroll, or Google Workspace / Slack integrations",
+      "UI/UX redesigns, branded PDF templates, analytics boards, or mobile optimizations",
+      "Priority engineering sprints & white-label upgrades — stackable across multiple referrals",
+    ].join("\n")
+  );
+  const [refTermsNote, setRefTermsNote] = useState<string>(
+    "Referral credits unlock immediately once the referred company signs an engagement and completes their initial deposit. Credits are valid for 12 months, stackable with no cap on total referrals, and redeemable toward any AEON NIRVANA™ custom engineering or platform upgrade."
+  );
+
   // Export State
   const [exporting, setExporting] = useState<"download" | "attach" | null>(null);
   const previewContainerRef = useRef<HTMLDivElement | null>(null);
@@ -248,9 +298,20 @@ export const PdfStudioPage: React.FC<PdfStudioPageProps> = ({
     } else if (next === "invoice") {
       setDocRef(`AEON-INV-${yr}-001`);
       setDocTitle(`Official Invoice — ${demoApp}`);
-    } else {
+    } else if (next === "sow") {
       setDocRef(`AEON-SOW-${yr}-001`);
       setDocTitle(`Service Agreement & Statement of Work — ${demoApp}`);
+    } else if (next === "nda") {
+      setDocRef(`AEON-NDA-${yr}-001`);
+      setDocTitle(`Mutual Non-Disclosure Agreement (NDA)`);
+    } else {
+      setDocRef(`AEON-REF-${yr}-001`);
+      setDocTitle(
+        `Client Referral Partner Program — Earn ${formatMoney(
+          refStandardCredit,
+          currency
+        )} to ${formatMoney(refEnterpriseCredit, currency)} in Customizations`
+      );
     }
   };
 
@@ -298,8 +359,18 @@ export const PdfStudioPage: React.FC<PdfStudioPageProps> = ({
         ? "AEON-QUOTE"
         : template === "sow"
         ? "AEON-SOW"
+        : template === "nda"
+        ? "AEON-NDA"
+        : template === "referral"
+        ? "AEON-REF"
         : "AEON-PROP";
     setDocRef(`${prefix}-${issueDate.slice(0, 4)}-${String(client.id).padStart(3, "0")}`);
+    const shortTag =
+      client.company_name
+        .replace(/[^A-Za-z0-9]+/g, "")
+        .toUpperCase()
+        .slice(0, 8) || "PARTNER";
+    setRefCode(`AEON-REF-${shortTag}`);
     setDocTitle(
       template === "invoice"
         ? `Official Invoice — ${client.demo_app_sent}`
@@ -307,6 +378,13 @@ export const PdfStudioPage: React.FC<PdfStudioPageProps> = ({
         ? `${client.demo_app_sent} — Pricing & Payment Structure`
         : template === "sow"
         ? `Service Agreement & SOW — ${client.demo_app_sent}`
+        : template === "nda"
+        ? `Mutual Non-Disclosure Agreement (NDA)`
+        : template === "referral"
+        ? `Client Referral Partner Program — Earn ${formatMoney(
+            refStandardCredit,
+            currency
+          )} to ${formatMoney(refEnterpriseCredit, currency)} in Customizations`
         : `${client.demo_app_sent} — Custom Platform Proposal`
     );
 
@@ -817,7 +895,163 @@ export const PdfStudioPage: React.FC<PdfStudioPageProps> = ({
             </div>
           )}
 
-          {/* 4. Line Items & Payment Terms */}
+          {/* 3B. NDA Customizable Clauses */}
+          {template === "nda" && (
+            <div className="space-y-3.5 rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                NDA Terms & Confidentiality Clauses
+              </h2>
+              <div>
+                <label className="label-apple">Purpose of Disclosure</label>
+                <textarea
+                  rows={3}
+                  value={ndaPurpose}
+                  onChange={(e) => setNdaPurpose(e.target.value)}
+                  className="input-apple resize-y"
+                />
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="label-apple">Confidentiality Term</label>
+                  <input
+                    type="text"
+                    value={ndaTerm}
+                    onChange={(e) => setNdaTerm(e.target.value)}
+                    className="input-apple"
+                  />
+                </div>
+                <div>
+                  <label className="label-apple">Governing Law / Venue</label>
+                  <input
+                    type="text"
+                    value={ndaJurisdiction}
+                    onChange={(e) => setNdaJurisdiction(e.target.value)}
+                    className="input-apple"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="label-apple">Return / Destruction & Extra Clause</label>
+                <textarea
+                  rows={2}
+                  value={ndaAdditionalTerms}
+                  onChange={(e) => setNdaAdditionalTerms(e.target.value)}
+                  className="input-apple resize-y"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="label-apple">Authorized Signatory</label>
+                  <input
+                    type="text"
+                    value={founderName}
+                    onChange={(e) => setFounderName(e.target.value)}
+                    className="input-apple"
+                  />
+                </div>
+                <div>
+                  <label className="label-apple">Title</label>
+                  <input
+                    type="text"
+                    value={founderRole}
+                    onChange={(e) => setFounderRole(e.target.value)}
+                    className="input-apple"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 3C. Referral Partner Program Customizable Inserts */}
+          {template === "referral" && (
+            <div className="space-y-3.5 rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                Referral Rewards & Customizable Inserts
+              </h2>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="label-apple">
+                    Tier 1 Referral Credit ({currency})
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={100}
+                    value={refStandardCredit}
+                    onChange={(e) =>
+                      setRefStandardCredit(Math.max(0, Number(e.target.value) || 0))
+                    }
+                    className="input-apple font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="label-apple">
+                    Tier 2 / Enterprise Credit ({currency})
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={100}
+                    value={refEnterpriseCredit}
+                    onChange={(e) =>
+                      setRefEnterpriseCredit(Math.max(0, Number(e.target.value) || 0))
+                    }
+                    className="input-apple font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="label-apple">Tier 1 Label</label>
+                  <input
+                    type="text"
+                    value={refStandardTierLabel}
+                    onChange={(e) => setRefStandardTierLabel(e.target.value)}
+                    className="input-apple text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="label-apple">Tier 2 Label</label>
+                  <input
+                    type="text"
+                    value={refEnterpriseTierLabel}
+                    onChange={(e) => setRefEnterpriseTierLabel(e.target.value)}
+                    className="input-apple text-xs"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="label-apple">Client&apos;s Unique Referral Code</label>
+                <input
+                  type="text"
+                  value={refCode}
+                  onChange={(e) => setRefCode(e.target.value)}
+                  className="input-apple font-mono font-semibold"
+                />
+              </div>
+              <div>
+                <label className="label-apple">
+                  What the Customization Credit Covers (one bullet per line)
+                </label>
+                <textarea
+                  rows={4}
+                  value={refEligibleUses}
+                  onChange={(e) => setRefEligibleUses(e.target.value)}
+                  className="input-apple resize-y text-xs"
+                />
+              </div>
+              <div>
+                <label className="label-apple">Program Eligibility & Redemption Terms</label>
+                <textarea
+                  rows={3}
+                  value={refTermsNote}
+                  onChange={(e) => setRefTermsNote(e.target.value)}
+                  className="input-apple resize-y text-xs"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* 4. Line Items & Payment Terms (Commercial templates only) */}
+          {template !== "nda" && template !== "referral" && (
           <div className="space-y-3.5 rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card">
             <div className="flex items-center justify-between">
               <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
@@ -980,6 +1214,7 @@ export const PdfStudioPage: React.FC<PdfStudioPageProps> = ({
               </label>
             )}
           </div>
+          )}
         </div>
 
         {/* RIGHT LIVE A4 LIQUID GLASS PREVIEW */}
@@ -1118,10 +1353,21 @@ export const PdfStudioPage: React.FC<PdfStudioPageProps> = ({
                         }}
                       >
                         <div className="text-[10px] font-semibold uppercase tracking-wider text-[#0B4FD9]">
-                          Total Investment
+                          {template === "nda"
+                            ? "Confidentiality Term"
+                            : template === "referral"
+                            ? "Customization Credit"
+                            : "Total Investment"}
                         </div>
                         <div className="mt-1 text-sm font-bold text-[#002B7A]">
-                          {formatMoney(grandTotal, currency)}
+                          {template === "nda"
+                            ? ndaTerm
+                            : template === "referral"
+                            ? `${formatMoney(refStandardCredit, currency)} – ${formatMoney(
+                                refEnterpriseCredit,
+                                currency
+                              )}`
+                            : formatMoney(grandTotal, currency)}
                         </div>
                       </div>
                     </div>
@@ -1274,8 +1520,356 @@ export const PdfStudioPage: React.FC<PdfStudioPageProps> = ({
               )}
 
               {/* ════════════════════════════════════════════════════════════ */}
+              {/* NDA INNER PAGE (EXACT A4)                                    */}
+              {/* ════════════════════════════════════════════════════════════ */}
+              {template === "nda" && (
+                <div className="aeon-pdf-page flex flex-col rounded-[24px] border border-slate-200/90 bg-white p-9 shadow-xl">
+                  <div
+                    className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full"
+                    style={{
+                      background:
+                        "radial-gradient(circle, rgba(11,79,217,0.08) 0%, rgba(255,255,255,0) 70%)",
+                    }}
+                  />
+                  <PageHeader sectionTitle="Mutual Non-Disclosure Agreement" />
+
+                  <div className="mt-5 space-y-4">
+                    {/* Parties Liquid Glass Box */}
+                    <div
+                      className="grid grid-cols-2 gap-4 rounded-2xl p-4"
+                      style={{
+                        background:
+                          "linear-gradient(135deg, #F8FBFF 0%, #EEF4FF 100%)",
+                        border: "1px solid #DBEAFE",
+                      }}
+                    >
+                      <div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-[#0B4FD9]">
+                          Party A (Service Provider)
+                        </div>
+                        <div className="mt-1 text-sm font-bold text-slate-900">
+                          AEON NIRVANA™
+                        </div>
+                        <div className="mt-0.5 text-[11px] leading-4 text-slate-600">
+                          {registeredAddress}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-600">
+                          MSME: <strong>{udyamNumber}</strong> · {officialEmail}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-[#0B4FD9]">
+                          Party B (Client)
+                        </div>
+                        <div className="mt-1 text-sm font-bold text-slate-900">
+                          {clientCompany}
+                        </div>
+                        <div className="mt-0.5 text-xs text-slate-700">
+                          Representative: {clientName}
+                        </div>
+                        {clientEmail && (
+                          <div className="text-[11px] text-slate-500">
+                            {clientEmail}
+                          </div>
+                        )}
+                        <div className="mt-0.5 text-[11px] text-slate-500">
+                          Effective Date: <strong>{formatReadableDate(issueDate)}</strong>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Legal Clauses */}
+                    <div className="space-y-3 text-[11.5px] leading-5 text-slate-700">
+                      <div>
+                        <h3 className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                          <span className="h-3.5 w-1 rounded-full bg-[#0B4FD9]" />
+                          1. Purpose of Disclosure
+                        </h3>
+                        <p className="mt-1">{ndaPurpose}</p>
+                      </div>
+
+                      <div>
+                        <h3 className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                          <span className="h-3.5 w-1 rounded-full bg-[#0B4FD9]" />
+                          2. Definition of Confidential Information
+                        </h3>
+                        <p className="mt-1">
+                          &ldquo;Confidential Information&rdquo; includes all non-public business, technical, financial, client, employee, source code, architecture, pricing, and operational data disclosed by either party in written, electronic, or oral form.
+                        </p>
+                      </div>
+
+                      <div>
+                        <h3 className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                          <span className="h-3.5 w-1 rounded-full bg-[#0B4FD9]" />
+                          3. Confidentiality Obligations &amp; Non-Use
+                        </h3>
+                        <p className="mt-1">
+                          Each Receiving Party agrees to hold the Disclosing Party&apos;s Confidential Information in strict confidence using at least the same degree of care it uses for its own sensitive information, never disclose it to unauthorized third parties, and use it solely for the Purpose stated above.
+                        </p>
+                      </div>
+
+                      <div>
+                        <h3 className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                          <span className="h-3.5 w-1 rounded-full bg-[#0B4FD9]" />
+                          4. Standard Exclusions
+                        </h3>
+                        <p className="mt-1">
+                          Obligations do not apply to information that (a) is or becomes publicly available without breach, (b) was lawfully known prior to disclosure, (c) is independently developed without reference to Confidential Information, or (d) is required to be disclosed by law.
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3 pt-1">
+                        <div className="rounded-xl border border-blue-100 bg-blue-50/40 p-3">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-[#0B4FD9]">
+                            5. Term &amp; Survival
+                          </div>
+                          <div className="mt-1 text-xs font-semibold text-slate-900">
+                            {ndaTerm}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-blue-100 bg-blue-50/40 p-3">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-[#0B4FD9]">
+                            6. Governing Law &amp; Jurisdiction
+                          </div>
+                          <div className="mt-1 text-xs font-semibold text-slate-900">
+                            {ndaJurisdiction}
+                          </div>
+                        </div>
+                      </div>
+
+                      {ndaAdditionalTerms.trim() && (
+                        <div>
+                          <h3 className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                            <span className="h-3.5 w-1 rounded-full bg-[#0B4FD9]" />
+                            7. Return or Destruction of Information
+                          </h3>
+                          <p className="mt-1">{ndaAdditionalTerms}</p>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Dual Signature Block */}
+                    <div className="pt-2">
+                      <div className="grid grid-cols-2 gap-5">
+                        <div className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4">
+                          <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                            For AEON NIRVANA™
+                          </div>
+                          <div className="mt-7 border-b border-slate-300" />
+                          <div className="mt-2 text-xs font-bold text-slate-900">
+                            {founderName}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {founderRole}
+                          </div>
+                        </div>
+                        <div className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4">
+                          <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                            For {clientCompany}
+                          </div>
+                          <div className="mt-7 border-b border-slate-300" />
+                          <div className="mt-2 text-xs font-bold text-slate-900">
+                            {clientName}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            Authorized Signatory · Date: ____________
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <PageFooter current={pageNum(1)} />
+                </div>
+              )}
+
+              {/* ════════════════════════════════════════════════════════════ */}
+              {/* CLIENT REFERRAL PARTNER PROGRAM PAGE (EXACT A4)              */}
+              {/* ════════════════════════════════════════════════════════════ */}
+              {template === "referral" && (
+                <div className="aeon-pdf-page flex flex-col rounded-[24px] border border-slate-200/90 bg-white p-9 shadow-xl">
+                  <div
+                    className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full"
+                    style={{
+                      background:
+                        "radial-gradient(circle, rgba(11,79,217,0.10) 0%, rgba(255,255,255,0) 70%)",
+                    }}
+                  />
+                  <PageHeader sectionTitle="Client Referral Partner Program" />
+
+                  <div className="mt-5 space-y-5">
+                    {/* Hero Invitation Banner */}
+                    <div
+                      className="rounded-2xl p-5"
+                      style={{
+                        background:
+                          "linear-gradient(135deg, #0B3B8C 0%, #0B4FD9 65%, #1D4ED8 100%)",
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-blue-200">
+                            EXCLUSIVE PARTNER INVITATION FOR {clientCompany.toUpperCase()}
+                          </div>
+                          <div className="mt-1.5 text-xl font-bold text-white">
+                            Refer a Company. Unlock{" "}
+                            {formatMoney(refStandardCredit, currency)} –{" "}
+                            {formatMoney(refEnterpriseCredit, currency)} in Free Customizations.
+                          </div>
+                          <p className="mt-1 text-xs text-blue-100">
+                            Introduce a founder, COO, CPO, or VP in your network to AEON NIRVANA™ and receive instant custom engineering credits for your own platform.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 2 Reward Tier Liquid Glass Cards */}
+                    <div className="grid grid-cols-2 gap-4">
+                      <div
+                        className="rounded-2xl p-5"
+                        style={{
+                          background:
+                            "linear-gradient(145deg, #F8FBFF 0%, #EEF4FF 100%)",
+                          border: "1.5px solid #BFDBFE",
+                        }}
+                      >
+                        <span className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#0B4FD9] ring-1 ring-blue-200">
+                          Tier 1 Referral Reward
+                        </span>
+                        <div className="mt-3 text-3xl font-bold tracking-tight text-[#002B7A]">
+                          {formatMoney(refStandardCredit, currency)}
+                        </div>
+                        <div className="mt-1 text-xs font-semibold text-slate-900">
+                          {refStandardTierLabel}
+                        </div>
+                        <p className="mt-1.5 text-[11px] leading-4 text-slate-600">
+                          Earned when a company you introduce signs on for a standard white-label platform or core deployment.
+                        </p>
+                      </div>
+
+                      <div
+                        className="rounded-2xl p-5"
+                        style={{
+                          background:
+                            "linear-gradient(145deg, #EEF4FF 0%, #DBEAFE 100%)",
+                          border: "1.5px solid #93C5FD",
+                        }}
+                      >
+                        <span className="rounded-full bg-[#0B4FD9] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+                          Tier 2 Enterprise Reward
+                        </span>
+                        <div className="mt-3 text-3xl font-bold tracking-tight text-[#002B7A]">
+                          {formatMoney(refEnterpriseCredit, currency)}
+                        </div>
+                        <div className="mt-1 text-xs font-semibold text-slate-900">
+                          {refEnterpriseTierLabel}
+                        </div>
+                        <p className="mt-1.5 text-[11px] leading-4 text-slate-600">
+                          Earned when a referred company engages AEON NIRVANA™ for a full custom portal or multi-module build.
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* How It Works (3 Steps) */}
+                    <div>
+                      <h3 className="mb-2.5 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
+                        <span className="h-3.5 w-1 rounded-full bg-[#0B4FD9]" />
+                        How It Works in 3 Simple Steps
+                      </h3>
+                      <div className="grid grid-cols-3 gap-3">
+                        {[
+                          {
+                            step: "Step 01",
+                            title: "Make an Intro",
+                            desc: `Connect us via email (${officialEmail}) or share your code ${refCode}.`,
+                          },
+                          {
+                            step: "Step 02",
+                            title: "They Onboard",
+                            desc: "Your referred company kicks off their AEON NIRVANA™ platform build.",
+                          },
+                          {
+                            step: "Step 03",
+                            title: "Credit Unlocks",
+                            desc: `Your ${formatMoney(refStandardCredit, currency)} or ${formatMoney(refEnterpriseCredit, currency)} customization credit is applied immediately.`,
+                          },
+                        ].map((s) => (
+                          <div
+                            key={s.step}
+                            className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3.5"
+                          >
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-[#0B4FD9]">
+                              {s.step}
+                            </div>
+                            <div className="mt-1 text-xs font-bold text-slate-900">
+                              {s.title}
+                            </div>
+                            <p className="mt-1 text-[11px] leading-4 text-slate-600">
+                              {s.desc}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* What Your Credit Covers */}
+                    <div>
+                      <h3 className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
+                        <span className="h-3.5 w-1 rounded-full bg-[#0B4FD9]" />
+                        What Your Customization Credit Covers
+                      </h3>
+                      <div className="space-y-1.5">
+                        {refEligibleUses
+                          .split("\n")
+                          .map((s) => s.trim())
+                          .filter(Boolean)
+                          .map((item, idx) => (
+                            <div
+                              key={idx}
+                              className="flex items-start gap-2 rounded-xl border border-slate-100 bg-slate-50/60 px-3.5 py-2 text-[11.5px] text-slate-700"
+                            >
+                              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#0B4FD9]" />
+                              <span>{item}</span>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+
+                    {/* Partner Code & Program Terms */}
+                    <div
+                      className="flex items-center justify-between gap-4 rounded-2xl p-4"
+                      style={{
+                        background: "rgba(248, 251, 255, 0.9)",
+                        border: "1px solid #DBEAFE",
+                      }}
+                    >
+                      <div className="max-w-[68%]">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-[#0B4FD9]">
+                          Program Terms
+                        </div>
+                        <p className="mt-1 text-[11px] leading-4 text-slate-600">
+                          {refTermsNote}
+                        </p>
+                      </div>
+                      <div className="rounded-xl bg-white px-4 py-2.5 text-center ring-1 ring-blue-200">
+                        <div className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                          Your Referral Code
+                        </div>
+                        <div className="mt-0.5 font-mono text-sm font-bold text-[#002B7A]">
+                          {refCode}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <PageFooter current={pageNum(1)} />
+                </div>
+              )}
+
+              {/* ════════════════════════════════════════════════════════════ */}
               {/* COMMERCIALS / PRICING / INVOICE / SIGNATURE PAGE             */}
               {/* ════════════════════════════════════════════════════════════ */}
+              {template !== "nda" && template !== "referral" && (
               <div className="aeon-pdf-page flex flex-col rounded-[24px] border border-slate-200/90 bg-white p-9 shadow-xl">
                 <div
                   className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full"
@@ -1561,6 +2155,7 @@ export const PdfStudioPage: React.FC<PdfStudioPageProps> = ({
 
                 <PageFooter current={pageNum(innerPageCount)} />
               </div>
+              )}
             </div>
           </div>
         </div>
