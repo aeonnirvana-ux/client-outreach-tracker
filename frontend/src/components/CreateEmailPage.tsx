@@ -486,12 +486,19 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
       const stage: Exclude<FollowupStage, ""> =
         client.followup_stage === "secondary" ? "secondary" : "primary";
       const isDue = dateVal ? isScheduledTimeDue(dateVal, timeVal || "09:00") : false;
+      const terminal = new Set<ClientStatus>([
+        "Replied",
+        "Demo Booked",
+        "Proposal Sent",
+        "Accepted",
+        "Declined",
+      ]);
       const updated = await updateClient(client.id, {
         followup_stage: stage,
         followup_status: dateVal ? (isDue ? "Sent" : "Scheduled") : "Drafted",
         followup_scheduled_date: dateVal,
         followup_scheduled_time: dateVal ? timeVal || "09:00" : null,
-        ...(isDue && client.status === "Sent"
+        ...(isDue && !terminal.has(client.status)
           ? { status: "Followed Up", date_sent: dateVal! }
           : {}),
       });

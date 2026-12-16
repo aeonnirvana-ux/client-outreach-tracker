@@ -823,7 +823,8 @@ def _auto_promote_due_scheduled_emails(
                 continue
 
         if now_local >= fu_dt:
-            new_status = "Followed Up" if r["status"] == "Sent" else r["status"]
+            terminal_statuses = {"Replied", "Demo Booked", "Proposal Sent", "Accepted", "Declined"}
+            new_status = r["status"] if r["status"] in terminal_statuses else "Followed Up"
             db.execute(
                 """
                 UPDATE clients
@@ -990,10 +991,17 @@ def get_client(client_id: int) -> dict[str, Any]:
 
 @app.patch("/api/clients/{client_id}", response_model=ClientOut)
 def update_client(client_id: int, payload: ClientUpdate) -> dict[str, Any]:
-    _get_client_or_404(client_id)
+    existing = _get_client_or_404(client_id)
     updates = payload.model_dump(exclude_unset=True)
     if not updates:
-        return _get_client_or_404(client_id)
+        return existing
+
+    # When status is manually flipped to "Followed Up", sync follow-up tracking across the whole app
+    if updates.get("status") == "Followed Up":
+        if "followup_stage" not in updates and not (existing.get("followup_stage") or ""):
+            updates["followup_stage"] = "primary"
+        if "followup_status" not in updates:
+            updates["followup_status"] = "Sent"
 
     for key in (
         "client_name",

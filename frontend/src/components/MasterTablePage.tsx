@@ -78,6 +78,7 @@ interface MasterTablePageProps {
 type QuickFilter =
   | "All"
   | "Scheduled"
+  | "Followed Up"
   | "Awaiting Reply"
   | "Needs Follow-Up (3d+)"
   | "Accepted"
@@ -96,6 +97,7 @@ type SortKey =
 const QUICK_FILTERS: QuickFilter[] = [
   "All",
   "Scheduled",
+  "Followed Up",
   "Awaiting Reply",
   "Needs Follow-Up (3d+)",
   "Accepted",
@@ -176,6 +178,12 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
     const emailsSentCount = emailClients.filter((c) =>
       sentStatuses.has(c.status)
     ).length;
+    const followedUpCount = emailClients.filter(
+      (c) => c.status === "Followed Up"
+    ).length;
+    const scheduledFollowupsCount = emailClients.filter(
+      (c) => c.followup_status === "Scheduled"
+    ).length;
     const declinedCount = declinedEmailClients.length;
 
     return {
@@ -184,6 +192,8 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
       draftedCount,
       scheduledCount,
       emailsSentCount,
+      followedUpCount,
+      scheduledFollowupsCount,
       declinedCount,
     };
   }, [emailClients, declinedEmailClients]);
@@ -209,6 +219,7 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
       const days = getDaysWithoutReply(client.date_sent, client.status);
 
       if (activeFilter === "Scheduled" && client.status !== "Scheduled") return false;
+      if (activeFilter === "Followed Up" && client.status !== "Followed Up") return false;
       if (activeFilter === "Awaiting Reply" && days === null) return false;
       if (activeFilter === "Needs Follow-Up (3d+)" && (days === null || days < 3))
         return false;
@@ -348,12 +359,19 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
     try {
       const stage = client.followup_stage === "secondary" ? "secondary" : "primary";
       const isDue = dateVal ? isScheduledTimeDue(dateVal, timeVal || "09:00") : false;
+      const terminal = new Set<ClientStatus>([
+        "Replied",
+        "Demo Booked",
+        "Proposal Sent",
+        "Accepted",
+        "Declined",
+      ]);
       const updated = await updateClient(client.id, {
         followup_stage: stage,
         followup_status: dateVal ? (isDue ? "Sent" : "Scheduled") : "Drafted",
         followup_scheduled_date: dateVal,
         followup_scheduled_time: dateVal ? timeVal || "09:00" : null,
-        ...(isDue && client.status === "Sent"
+        ...(isDue && !terminal.has(client.status)
           ? { status: "Followed Up", date_sent: dateVal! }
           : {}),
       });
@@ -515,6 +533,7 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
     const counts: Record<QuickFilter, number> = {
       All: activeEmailClients.length,
       Scheduled: activeEmailClients.filter((c) => c.status === "Scheduled").length,
+      "Followed Up": activeEmailClients.filter((c) => c.status === "Followed Up").length,
       "Awaiting Reply": kpis.awaitingReply,
       "Needs Follow-Up (3d+)": kpis.overdueFollowups,
       Accepted: kpis.acceptedDeals,
@@ -549,7 +568,7 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
       />
 
       {/* Dynamic KPI Bar */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500">Clients Logged</span>
@@ -591,6 +610,29 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
             <span className={kpis.overdueFollowups > 0 ? "font-semibold text-amber-600" : ""}>
               {kpis.overdueFollowups} overdue
             </span>
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">Followed Up</span>
+            <Repeat className="h-4 w-4 text-amber-500" />
+          </div>
+          <p
+            className={`mt-2 text-2xl font-semibold tracking-tight ${
+              kpis.followedUpCount > 0 ? "text-amber-600" : "text-slate-900"
+            }`}
+          >
+            {kpis.followedUpCount}
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-400">
+            {kpis.scheduledFollowupsCount > 0 ? (
+              <span className="font-medium text-violet-600">
+                {kpis.scheduledFollowupsCount} follow-up scheduled
+              </span>
+            ) : (
+              "Active follow-ups sent"
+            )}
           </p>
         </div>
 

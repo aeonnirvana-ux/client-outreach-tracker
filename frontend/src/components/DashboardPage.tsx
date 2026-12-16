@@ -12,6 +12,7 @@ import {
   Mail,
   MailCheck,
   PieChart as PieChartIcon,
+  Repeat,
   Send,
   TrendingUp,
   Users,
@@ -323,6 +324,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     const drafted = active.filter((c) => c.status === "Drafted").length;
     const scheduled = active.filter((c) => c.status === "Scheduled").length;
     const totalSent = active.filter((c) => SENT_STATUSES.has(c.status)).length;
+    const followedUp = active.filter((c) => c.status === "Followed Up").length;
+    const scheduledFollowups = active.filter(
+      (c) => c.followup_status === "Scheduled"
+    ).length;
     const totalReplied = active.filter((c) => REPLIED_STATUSES.has(c.status)).length;
     const accepted = active.filter((c) => c.status === "Accepted").length;
     const declined = active.filter((c) => c.status === "Declined").length;
@@ -503,6 +508,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       drafted,
       scheduled,
       totalSent,
+      followedUp,
+      scheduledFollowups,
       totalReplied,
       accepted,
       declined,
@@ -688,7 +695,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       </div>
 
       {/* Collective KPI Cards */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500">Active Clients</span>
@@ -712,6 +719,25 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           </p>
           <p className="mt-0.5 text-[11px] text-violet-600">
             {analytics.scheduled} scheduled
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">Followed Up</span>
+            <Repeat className="h-4 w-4 text-amber-500" />
+          </div>
+          <p className="mt-2 text-2xl font-semibold text-amber-600">
+            {analytics.followedUp}
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-400">
+            {analytics.scheduledFollowups > 0 ? (
+              <span className="font-medium text-violet-600">
+                {analytics.scheduledFollowups} scheduled
+              </span>
+            ) : (
+              "Follow-ups sent"
+            )}
           </p>
         </div>
 

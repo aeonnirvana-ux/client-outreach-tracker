@@ -216,9 +216,16 @@ export const App: React.FC = () => {
       );
       for (const client of dueFollowups) {
         try {
+          const terminal = new Set([
+            "Replied",
+            "Demo Booked",
+            "Proposal Sent",
+            "Accepted",
+            "Declined",
+          ]);
           const updated = await updateClient(client.id, {
             followup_status: "Sent",
-            ...(client.status === "Sent"
+            ...(!terminal.has(client.status)
               ? {
                   status: "Followed Up",
                   date_sent: client.followup_scheduled_date!,
@@ -229,7 +236,7 @@ export const App: React.FC = () => {
             prev.map((item) => (item.id === updated.id ? updated : item))
           );
           notify(
-            `${updated.company_name} scheduled follow-up time hit → Sent`,
+            `${updated.company_name} scheduled follow-up sent → Followed Up`,
             "success"
           );
         } catch {
