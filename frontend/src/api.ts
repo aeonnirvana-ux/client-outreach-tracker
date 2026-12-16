@@ -371,3 +371,106 @@ export function getVaultFilePreviewUrl(fileId: number): string {
 export function getVaultFileDownloadUrl(fileId: number): string {
   return `/api/vault/files/${fileId}?download=1`;
 }
+
+// ── Company Profile API ──────────────────────────────────────────────────────
+
+export interface NicCodeItem {
+  nic2: string;
+  nic4: string;
+  nic5: string;
+  activity: string;
+}
+
+export interface CompanyProfileData {
+  enterprise_name: string;
+  udyam_number: string;
+  enterprise_type: string;
+  classification_year: string;
+  classification_date: string;
+  organisation_type: string;
+  major_activity: string;
+  owner_name: string;
+  pan: string;
+  gstin: string;
+  social_category: string;
+  gender: string;
+  specially_abled: string;
+  date_of_incorporation: string;
+  date_of_commencement: string;
+  date_of_registration: string;
+  unit_name: string;
+  address_flat: string;
+  address_building: string;
+  address_block: string;
+  address_road: string;
+  address_city: string;
+  address_district: string;
+  address_state: string;
+  address_pin: string;
+  mobile: string;
+  email: string;
+  bank_name: string;
+  bank_ifsc: string;
+  bank_account: string;
+  employees_male: number;
+  employees_female: number;
+  employees_other: number;
+  dic: string;
+  msme_dfo: string;
+  nic_codes: NicCodeItem[];
+  notes: string;
+}
+
+export interface CompanyProfileResponse {
+  profile: CompanyProfileData;
+  certificate: {
+    has_file: boolean;
+    original_name: string | null;
+    uploaded_at: string | null;
+  };
+}
+
+export async function fetchCompanyProfile(): Promise<CompanyProfileResponse> {
+  const res = await fetch("/api/company-profile");
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function saveCompanyProfile(
+  profile: CompanyProfileData
+): Promise<CompanyProfileResponse> {
+  const res = await fetch("/api/company-profile", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(profile),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function uploadCompanyCertificate(
+  file: File
+): Promise<CompanyProfileResponse> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch("/api/company-profile/certificate", {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function deleteCompanyCertificate(): Promise<CompanyProfileResponse> {
+  const res = await fetch("/api/company-profile/certificate", {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export function getCompanyCertificateUrl(download = false): string {
+  return download
+    ? "/api/company-profile/certificate?download=1"
+    : "/api/company-profile/certificate";
+}

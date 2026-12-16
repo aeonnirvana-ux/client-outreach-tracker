@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Archive,
   BarChart3,
+  Building2,
   CheckCircle2,
   FolderLock,
   Layers,
@@ -30,6 +31,7 @@ import { LinkedInPage } from "./components/LinkedInPage";
 import { DashboardPage } from "./components/DashboardPage";
 import { VaultPage } from "./components/VaultPage";
 import { ArchivePage } from "./components/ArchivePage";
+import { CompanyProfilePage } from "./components/CompanyProfilePage";
 import { CreateBatchModal } from "./components/CreateBatchModal";
 import { LoginScreen } from "./components/LoginScreen";
 import { SecurityBackupModal } from "./components/SecurityBackupModal";
@@ -42,7 +44,8 @@ type ActivePage =
   | "linkedin"
   | "dashboard"
   | "vault"
-  | "archive";
+  | "archive"
+  | "profile";
 
 interface ToastState {
   message: string;
@@ -337,6 +340,11 @@ export const App: React.FC = () => {
       icon: <Archive className="h-3.5 w-3.5" />,
       badge: archivedCount,
     },
+    {
+      id: "profile",
+      label: "Company Profile",
+      icon: <Building2 className="h-3.5 w-3.5" />,
+    },
   ];
 
   if (authChecking) {
@@ -499,7 +507,7 @@ export const App: React.FC = () => {
           <DashboardPage clients={clients} batches={batches} />
         ) : activePage === "vault" ? (
           <VaultPage onNotify={notify} />
-        ) : (
+        ) : activePage === "archive" ? (
           <ArchivePage
             clients={clients}
             batches={batches}
@@ -507,6 +515,8 @@ export const App: React.FC = () => {
             onClientDeleted={handleClientDeleted}
             onNotify={notify}
           />
+        ) : (
+          <CompanyProfilePage onNotify={notify} />
         )}
       </main>
 

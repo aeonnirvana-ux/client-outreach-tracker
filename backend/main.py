@@ -4,6 +4,7 @@ import asyncio
 import csv
 import io
 import json
+import os
 import re
 import tempfile
 import urllib.request
@@ -162,6 +163,18 @@ async def on_startup() -> None:
             db.commit()
     except Exception as exc:
         print(f"[Startup] In-app draft status sync warning: {exc}")
+    # Seed private company profile once from Railway env var if not yet in DB
+    try:
+        seed_profile = os.environ.get("INITIAL_COMPANY_PROFILE_JSON", "").strip()
+        if seed_profile:
+            with get_db() as db:
+                existing_prof = _get_setting(db, "company_profile_json")
+                if not existing_prof:
+                    json.loads(seed_profile)  # validate JSON
+                    _set_setting(db, "company_profile_json", seed_profile)
+                    db.commit()
+    except Exception as exc:
+        print(f"[Startup] Company profile seed warning: {exc}")
     try:
         migrate_local_uploads_to_s3()
     except Exception as exc:
@@ -327,6 +340,147 @@ def auth_logout_all(response: Response) -> dict[str, Any]:
     revoke_all_sessions()
     clear_session_cookie(response)
     return {"ok": True}
+
+
+# ── Official Company Profile API (Private, Auth-Protected) ───────────────────
+
+DEFAULT_COMPANY_PROFILE: dict[str, Any] = {
+    "enterprise_name": "AEON NIRVANA",
+    "udyam_number": "",
+    "enterprise_type": "Micro",
+    "classification_year": "2026-27",
+    "classification_date": "",
+    "organisation_type": "Proprietary",
+    "major_activity": "Services",
+    "owner_name": "",
+    "pan": "",
+    "gstin": "No",
+    "social_category": "",
+    "gender": "",
+    "specially_abled": "No",
+    "date_of_incorporation": "",
+    "date_of_commencement": "",
+    "date_of_registration": "",
+    "unit_name": "",
+    "address_flat": "",
+    "address_building": "",
+    "address_block": "",
+    "address_road": "",
+    "address_city": "",
+    "address_district": "",
+    "address_state": "",
+    "address_pin": "",
+    "mobile": "",
+    "email": "aeon@aeonnirvana.com",
+    "bank_name": "",
+    "bank_ifsc": "",
+    "bank_account": "",
+    "employees_male": 1,
+    "employees_female": 0,
+    "employees_other": 0,
+    "dic": "",
+    "msme_dfo": "",
+    "nic_codes": [],
+    "notes": "",
+}
+
+
+@app.get("/api/company-profile")
+def get_company_profile() -> dict[str, Any]:
+    with get_db() as db:
+        raw = _get_setting(db, "company_profile_json")
+        cert_name = _get_setting(db, "company_cert_original_name") or None
+        cert_stored = _get_setting(db, "company_cert_stored_name") or None
+        cert_uploaded_at = _get_setting(db, "company_cert_uploaded_at") or None
+
+    data = dict(DEFAULT_COMPANY_PROFILE)
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                data.update(parsed)
+        except Exception:
+            pass
+
+    return {
+        "profile": data,
+        "certificate": {
+            "has_file": bool(cert_stored),
+            "original_name": cert_name,
+            "uploaded_at": cert_uploaded_at,
+        },
+    }
+
+
+@app.put("/api/company-profile")
+def save_company_profile(payload: dict[str, Any]) -> dict[str, Any]:
+    data = dict(DEFAULT_COMPANY_PROFILE)
+    if isinstance(payload, dict):
+        data.update(payload)
+    with get_db() as db:
+        _set_setting(db, "company_profile_json", json.dumps(data, ensure_ascii=False))
+        db.commit()
+    return get_company_profile()
+
+
+@app.post("/api/company-profile/certificate")
+async def upload_company_certificate(file: UploadFile = File(...)) -> dict[str, Any]:
+    original_name = file.filename or "Udyam_Registration_Certificate.pdf"
+    if not original_name.lower().endswith(".pdf") and file.content_type != "application/pdf":
+        raise HTTPException(status_code=400, detail="Only PDF files are supported.")
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(content) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="PDF exceeds 25 MB limit.")
+    if not content[:5].startswith(b"%PDF-"):
+        raise HTTPException(status_code=400, detail="File is not a valid PDF document.")
+
+    stored = f"company_udyam_{uuid.uuid4().hex[:8]}.pdf"
+    put_object_bytes(f"company/{stored}", content, content_type="application/pdf")
+
+    now = _utc_now_iso()
+    with get_db() as db:
+        old_stored = _get_setting(db, "company_cert_stored_name")
+        if old_stored:
+            delete_object(f"company/{Path(old_stored).name}")
+        _set_setting(db, "company_cert_stored_name", stored)
+        _set_setting(db, "company_cert_original_name", original_name)
+        _set_setting(db, "company_cert_uploaded_at", now)
+        db.commit()
+    return get_company_profile()
+
+
+@app.get("/api/company-profile/certificate")
+def get_company_certificate(download: bool = Query(default=False)) -> Response:
+    with get_db() as db:
+        stored = _get_setting(db, "company_cert_stored_name")
+        original = _get_setting(db, "company_cert_original_name") or "Udyam_Certificate.pdf"
+    if not stored:
+        raise HTTPException(status_code=404, detail="No certificate uploaded yet.")
+    result = get_object_bytes(f"company/{Path(stored).name}")
+    if result is None:
+        raise HTTPException(status_code=404, detail="Certificate file not found in storage.")
+    data, _ = result
+    disposition = "attachment" if download else "inline"
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'{disposition}; filename="{original}"'},
+    )
+
+
+@app.delete("/api/company-profile/certificate")
+def delete_company_certificate() -> dict[str, Any]:
+    with get_db() as db:
+        stored = _get_setting(db, "company_cert_stored_name")
+        if stored:
+            delete_object(f"company/{Path(stored).name}")
+        _set_setting(db, "company_cert_stored_name", "")
+        _set_setting(db, "company_cert_original_name", "")
+        _set_setting(db, "company_cert_uploaded_at", "")
+        db.commit()
+    return get_company_profile()
 
 
 # ── Backups API ──────────────────────────────────────────────────────────────
