@@ -31,6 +31,21 @@
   @apply mb-1.5 block text-xs font-medium tracking-wide text-slate-600;
 }
 
+@keyframes aeonSplashZoom {
+  0% {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.aeon-splash-enter {
+  animation: aeonSplashZoom 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 /* AEON PDF Studio — Exact A4 (210mm x 297mm = 794px x 1123px @ 96dpi) */
 .aeon-pdf-page {
   width: 794px;

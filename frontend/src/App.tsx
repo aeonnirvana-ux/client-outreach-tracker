@@ -72,6 +72,7 @@ export const App: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
+  const [splashStage, setSplashStage] = useState<"visible" | "fading" | "done">("visible");
   const [showCreateBatchModal, setShowCreateBatchModal] = useState(false);
   const [showSecurityModal, setShowSecurityModal] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -166,6 +167,20 @@ export const App: React.FC = () => {
   useEffect(() => {
     checkAuth();
   }, [checkAuth]);
+
+  // Smooth AEON studio splash screen on every app launch (~1.6s display + 450ms fade)
+  useEffect(() => {
+    const fadeTimer = window.setTimeout(() => {
+      setSplashStage((prev) => (prev === "visible" ? "fading" : prev));
+    }, 1600);
+    const doneTimer = window.setTimeout(() => {
+      setSplashStage("done");
+    }, 2050);
+    return () => {
+      window.clearTimeout(fadeTimer);
+      window.clearTimeout(doneTimer);
+    };
+  }, []);
 
   useEffect(() => {
     const onAuthRequired = () => {
@@ -362,45 +377,67 @@ export const App: React.FC = () => {
     },
   ];
 
+  const splashOverlay =
+    splashStage !== "done" ? (
+      <div
+        onClick={() => setSplashStage("done")}
+        className={`fixed inset-0 z-[100] flex cursor-pointer flex-col items-center justify-center transition-opacity duration-500 ${
+          splashStage === "fading" && !authChecking
+            ? "pointer-events-none opacity-0"
+            : "opacity-100"
+        }`}
+        style={{
+          background:
+            "radial-gradient(circle at 50% 42%, #F4F5F7 0%, #E7E9ED 65%, #DCE0E6 100%)",
+        }}
+      >
+        <div className="aeon-splash-enter flex flex-col items-center px-6">
+          <div className="overflow-hidden rounded-3xl shadow-[0_24px_70px_rgba(15,23,42,0.12)] ring-1 ring-white/80">
+            <img
+              src="/aeon-splash.png"
+              alt="AEON NIRVANA"
+              className="w-[min(86vw,560px)] h-auto object-cover"
+            />
+          </div>
+          <div className="mt-5 flex items-center gap-2 text-xs font-semibold tracking-[0.2em] text-slate-500 uppercase">
+            <span>AEON NIRVANA™</span>
+            <span className="text-slate-300">·</span>
+            <span className="font-medium tracking-normal normal-case text-slate-400">
+              Outreach &amp; Deal Tracker
+            </span>
+          </div>
+        </div>
+      </div>
+    ) : null;
+
   if (authChecking) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F5F5F7]">
-        <div className="flex flex-col items-center gap-3 rounded-3xl bg-white px-7 py-5 shadow-sm ring-1 ring-slate-200">
-          <div className="relative inline-flex items-start">
-            <img
-              src="/aeon-logo.png"
-              alt="AEON"
-              className="h-8 w-auto object-contain"
-            />
-            <span className="-ml-0.5 mt-0.5 text-[9px] font-bold tracking-tight text-blue-900">
-              ™
-            </span>
-          </div>
-          <div className="flex items-center gap-2.5 text-xs font-medium text-slate-600">
-            <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-slate-300 border-t-blue-700" />
-            <span>Unlocking AEON NIRVANA™ workspace...</span>
-          </div>
-        </div>
+        {splashOverlay}
       </div>
     );
   }
 
   if (!authStatus?.authenticated) {
     return (
-      <LoginScreen
-        needsSetup={Boolean(authStatus?.needs_setup)}
-        email={authStatus?.email || "aeonnirvana@gmail.com"}
-        dbEngine={authStatus?.db_engine || "PostgreSQL"}
-        storageEngine={authStatus?.storage_engine || "Cloud Storage (S3)"}
-        onAuthenticated={() => {
-          checkAuth();
-        }}
-      />
+      <>
+        {splashOverlay}
+        <LoginScreen
+          needsSetup={Boolean(authStatus?.needs_setup)}
+          email={authStatus?.email || "aeonnirvana@gmail.com"}
+          dbEngine={authStatus?.db_engine || "PostgreSQL"}
+          storageEngine={authStatus?.storage_engine || "Cloud Storage (S3)"}
+          onAuthenticated={() => {
+            checkAuth();
+          }}
+        />
+      </>
     );
   }
 
   return (
     <div className="min-h-screen bg-[#F5F5F7] text-slate-900">
+      {splashOverlay}
       {/* Apple-minimal Glassmorphic Top Navigation */}
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
