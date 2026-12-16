@@ -4,6 +4,7 @@ import {
   BarChart3,
   Building2,
   CheckCircle2,
+  FileText,
   FolderLock,
   Layers,
   LayoutList,
@@ -32,6 +33,7 @@ import { DashboardPage } from "./components/DashboardPage";
 import { VaultPage } from "./components/VaultPage";
 import { ArchivePage } from "./components/ArchivePage";
 import { CompanyProfilePage } from "./components/CompanyProfilePage";
+import { PdfStudioPage } from "./components/PdfStudioPage";
 import { CreateBatchModal } from "./components/CreateBatchModal";
 import { LoginScreen } from "./components/LoginScreen";
 import { SecurityBackupModal } from "./components/SecurityBackupModal";
@@ -45,7 +47,8 @@ type ActivePage =
   | "dashboard"
   | "vault"
   | "archive"
-  | "profile";
+  | "profile"
+  | "pdf_studio";
 
 interface ToastState {
   message: string;
@@ -341,6 +344,11 @@ export const App: React.FC = () => {
       badge: archivedCount,
     },
     {
+      id: "pdf_studio",
+      label: "PDF Studio",
+      icon: <FileText className="h-3.5 w-3.5" />,
+    },
+    {
       id: "profile",
       label: "Company Profile",
       icon: <Building2 className="h-3.5 w-3.5" />,
@@ -351,14 +359,19 @@ export const App: React.FC = () => {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F5F5F7]">
         <div className="flex flex-col items-center gap-3 rounded-3xl bg-white px-7 py-5 shadow-sm ring-1 ring-slate-200">
-          <img
-            src="/aeon-logo.png"
-            alt="AEON"
-            className="h-8 w-auto object-contain"
-          />
+          <div className="relative inline-flex items-start">
+            <img
+              src="/aeon-logo.png"
+              alt="AEON"
+              className="h-8 w-auto object-contain"
+            />
+            <span className="-ml-0.5 mt-0.5 text-[9px] font-bold tracking-tight text-blue-900">
+              ™
+            </span>
+          </div>
           <div className="flex items-center gap-2.5 text-xs font-medium text-slate-600">
             <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-slate-300 border-t-blue-700" />
-            <span>Unlocking AEON workspace...</span>
+            <span>Unlocking AEON NIRVANA™ workspace...</span>
           </div>
         </div>
       </div>
@@ -385,18 +398,23 @@ export const App: React.FC = () => {
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
-            <img
-              src="/aeon-logo.png"
-              alt="AEON"
-              className="h-7 w-auto shrink-0 object-contain"
-            />
+            <div className="relative inline-flex shrink-0 items-start">
+              <img
+                src="/aeon-logo.png"
+                alt="AEON"
+                className="h-7 w-auto object-contain"
+              />
+              <span className="-ml-0.5 mt-0.5 text-[8px] font-bold tracking-tight text-blue-900">
+                ™
+              </span>
+            </div>
             <div className="hidden h-6 w-px bg-slate-200 sm:block" />
             <div>
               <span className="block text-sm font-semibold tracking-tight text-slate-900">
                 Outreach & Deal Tracker
               </span>
               <span className="hidden text-[11px] text-slate-400 sm:block">
-                AEON · {authStatus.db_engine}
+                AEON NIRVANA™ · {authStatus.db_engine}
               </span>
             </div>
           </div>
@@ -513,6 +531,12 @@ export const App: React.FC = () => {
             batches={batches}
             onClientUpdated={handleClientUpdated}
             onClientDeleted={handleClientDeleted}
+            onNotify={notify}
+          />
+        ) : activePage === "pdf_studio" ? (
+          <PdfStudioPage
+            clients={clients}
+            onClientUpdated={handleClientUpdated}
             onNotify={notify}
           />
         ) : (

@@ -203,16 +203,22 @@ export const CompanyProfilePage: React.FC<CompanyProfilePageProps> = ({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex flex-wrap items-center gap-4">
             <div className="flex h-16 items-center justify-center rounded-2xl bg-slate-50 px-4 ring-1 ring-slate-200/80">
-              <img
-                src="/aeon-logo.png"
-                alt={p.enterprise_name || "AEON"}
-                className="h-9 w-auto object-contain"
-              />
+              <div className="relative inline-flex items-start">
+                <img
+                  src="/aeon-logo.png"
+                  alt={p.enterprise_name || "AEON"}
+                  className="h-9 w-auto object-contain"
+                />
+                <span className="-ml-0.5 mt-0.5 text-[10px] font-bold tracking-tight text-blue-900">
+                  ™
+                </span>
+              </div>
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-                  {p.enterprise_name || "AEON NIRVANA"}
+                  {(p.enterprise_name || "AEON NIRVANA").replace(/™$/, "")}
+                  <sup className="ml-0.5 text-sm font-semibold text-blue-800">™</sup>
                 </h1>
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
                   <BadgeCheck className="h-3.5 w-3.5" />

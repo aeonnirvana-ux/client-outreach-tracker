@@ -60,14 +60,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     <div className="flex min-h-screen items-center justify-center bg-[#F5F5F7] px-4 py-10">
       <div className="w-full max-w-md rounded-3xl bg-white p-8 shadow-sm ring-1 ring-slate-200/80">
         <div className="mb-6 flex flex-col items-start gap-3">
-          <img
-            src="/aeon-logo.png"
-            alt="AEON"
-            className="h-9 w-auto object-contain"
-          />
+          <div className="relative inline-flex items-start">
+            <img
+              src="/aeon-logo.png"
+              alt="AEON"
+              className="h-9 w-auto object-contain"
+            />
+            <span className="-ml-0.5 mt-0.5 text-[10px] font-bold tracking-tight text-blue-900">
+              ™
+            </span>
+          </div>
           <div>
             <h1 className="text-lg font-semibold tracking-tight text-slate-900">
-              {needsSetup ? "Set Your Private Password" : "Outreach & Deal Tracker"}
+              {needsSetup ? "Set Your Private Password" : "AEON NIRVANA™ · Outreach Tracker"}
             </h1>
             <p className="text-xs text-slate-500">{email}</p>
           </div>
