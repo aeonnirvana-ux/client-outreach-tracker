@@ -381,13 +381,26 @@ export const PdfStudioPage: React.FC<PdfStudioPageProps> = ({
       const node = pageNodes[i];
       const canvas = await html2canvas(node, {
         scale: 2,
+        width: 794,
+        height: 1123,
+        windowWidth: 794,
+        windowHeight: 1123,
         useCORS: true,
         backgroundColor: "#FFFFFF",
         logging: false,
       });
       const imgData = canvas.toDataURL("image/png");
-      if (i > 0) pdf.addPage();
-      pdf.addImage(imgData, "PNG", 0, 0, 210, 297, undefined, "FAST");
+      if (i > 0) pdf.addPage("a4", "portrait");
+
+      // Exact A4 proportional fit (210mm x 297mm) with zero distortion
+      const pageW = 210;
+      const pageH = 297;
+      const ratio = Math.min(pageW / canvas.width, pageH / canvas.height);
+      const drawW = canvas.width * ratio;
+      const drawH = canvas.height * ratio;
+      const offsetX = (pageW - drawW) / 2;
+      const offsetY = (pageH - drawH) / 2;
+      pdf.addImage(imgData, "PNG", offsetX, offsetY, drawW, drawH, undefined, "FAST");
     }
 
     const safeCo =
@@ -524,7 +537,7 @@ export const PdfStudioPage: React.FC<PdfStudioPageProps> = ({
   );
 
   return (
-    <div className="space-y-6">
+    <div className="aeon-print-reset space-y-6">
       {/* Studio Top Bar (hidden during print) */}
       <div className="no-print flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card">
         <div className="flex items-center gap-3.5">
@@ -577,7 +590,7 @@ export const PdfStudioPage: React.FC<PdfStudioPageProps> = ({
       </div>
 
       {/* Main Split Workspace: Left Controls | Right Live Liquid Glass A4 Preview */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+      <div className="aeon-print-reset grid grid-cols-1 gap-6 xl:grid-cols-12">
         {/* LEFT EDITOR PANEL */}
         <div className="no-print space-y-5 xl:col-span-5">
           {/* 1. Template & Client Auto-Fill */}
@@ -970,21 +983,21 @@ export const PdfStudioPage: React.FC<PdfStudioPageProps> = ({
         </div>
 
         {/* RIGHT LIVE A4 LIQUID GLASS PREVIEW */}
-        <div className="xl:col-span-7">
+        <div className="aeon-print-reset xl:col-span-7">
           <div className="no-print mb-3 flex items-center justify-between px-1">
             <span className="text-xs font-semibold text-slate-500">
-              Live A4 Preview ({totalPages} {totalPages === 1 ? "page" : "pages"}) · Exact PDF Output
+              Live A4 Preview ({totalPages} {totalPages === 1 ? "page" : "pages"} · 210 × 297 mm)
             </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#0B4FD9]">
               <FileCheck2 className="h-3 w-3" />
-              Apple Liquid Glass · Royal Blue
+              Exact A4 Fit · Liquid Glass
             </span>
           </div>
 
-          <div className="overflow-x-auto pb-6">
+          <div className="aeon-print-reset overflow-x-auto pb-6">
             <div
               ref={previewContainerRef}
-              className="mx-auto flex w-[794px] flex-col gap-8"
+              className="aeon-print-reset mx-auto flex w-[794px] flex-col gap-8"
             >
               {/* ════════════════════════════════════════════════════════════ */}
               {/* COVER PAGE (APPLE LIQUID GLASS + AEON ROYAL BLUE)            */}
@@ -1143,7 +1156,7 @@ export const PdfStudioPage: React.FC<PdfStudioPageProps> = ({
               {/* INNER PAGE 1: PROPOSAL / SOW SCOPE OR PRICING / INVOICE      */}
               {/* ════════════════════════════════════════════════════════════ */}
               {(template === "proposal" || template === "sow") && (
-                <div className="aeon-pdf-page flex flex-col rounded-[24px] border border-slate-200/90 bg-white p-11 shadow-xl">
+                <div className="aeon-pdf-page flex flex-col rounded-[24px] border border-slate-200/90 bg-white p-9 shadow-xl">
                   {/* Subtle top-right ambient Royal Blue tint */}
                   <div
                     className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full"
@@ -1263,7 +1276,7 @@ export const PdfStudioPage: React.FC<PdfStudioPageProps> = ({
               {/* ════════════════════════════════════════════════════════════ */}
               {/* COMMERCIALS / PRICING / INVOICE / SIGNATURE PAGE             */}
               {/* ════════════════════════════════════════════════════════════ */}
-              <div className="aeon-pdf-page flex flex-col rounded-[24px] border border-slate-200/90 bg-white p-11 shadow-xl">
+              <div className="aeon-pdf-page flex flex-col rounded-[24px] border border-slate-200/90 bg-white p-9 shadow-xl">
                 <div
                   className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full"
                   style={{
