@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import secrets
 import tempfile
 import urllib.request
 import uuid
@@ -98,6 +99,7 @@ PUBLIC_API_PATHS = {
     "/api/auth/login",
     "/api/gmail/targets",
     "/api/gmail/sync",
+    "/api/bridge/sync",
 }
 
 
@@ -518,6 +520,40 @@ def download_full_backup() -> Response:
         media_type="application/json",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+# ── Client Review Portal Read-Only Bridge API ────────────────────────────────
+
+@app.get("/api/bridge/sync")
+def portal_bridge_sync(
+    x_portal_bridge_token: Optional[str] = Header(default=None),
+) -> dict[str, Any]:
+    expected = os.environ.get("PORTAL_BRIDGE_TOKEN", "").strip()
+    if (
+        not expected
+        or not x_portal_bridge_token
+        or not secrets.compare_digest(x_portal_bridge_token.strip(), expected)
+    ):
+        raise HTTPException(status_code=401, detail="Invalid portal bridge token.")
+
+    with get_db() as db:
+        accepted = db.fetchall(
+            f"{CLIENT_SELECT_SQL} WHERE c.status = 'Accepted' AND COALESCE(c.is_archived, 0) = 0 ORDER BY c.updated_at DESC, c.id DESC"
+        )
+        prof_json = _get_setting(db, "company_profile_json")
+        cert_stored = _get_setting(db, "company_cert_stored_name")
+        cert_orig = _get_setting(db, "company_cert_original_name")
+        cert_up = _get_setting(db, "company_cert_uploaded_at")
+        pw_hash = _get_setting(db, "auth_password_hash")
+
+    return {
+        "accepted_clients": accepted,
+        "company_profile_json": prof_json,
+        "company_cert_stored_name": cert_stored,
+        "company_cert_original_name": cert_orig,
+        "company_cert_uploaded_at": cert_up,
+        "auth_password_hash": pw_hash,
+    }
 
 
 # ── Gmail Auto-Sync API ──────────────────────────────────────────────────────
