@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   BarChart3,
@@ -19,6 +19,8 @@ import {
   AuthStatus,
   createBatch,
   fetchAuthStatus,
+  emailVerifications,
+  VerificationMap,
   fetchBatches,
   fetchClients,
   updateClient,
@@ -37,8 +39,11 @@ import { PdfStudioPage } from "./components/PdfStudioPage";
 import { CreateBatchModal } from "./components/CreateBatchModal";
 import { LoginScreen } from "./components/LoginScreen";
 import { SecurityBackupModal } from "./components/SecurityBackupModal";
+import { VerificationContext } from "./components/EmailAddress";
+import { VerifiedEmailsPage } from "./components/VerifiedEmailsPage";
 
 type ActivePage =
+  | "verified"
   | "log"
   | "table"
   | "batches"
@@ -59,6 +64,8 @@ const SELECTED_BATCH_STORAGE_KEY = "outreach_tracker_selected_batch_id";
 
 export const App: React.FC = () => {
   const [activePage, setActivePage] = useState<ActivePage>("table");
+  const labelsVersion = useRef(0);
+  const [labels, setLabels] = useState<VerificationMap>({});
   const [clients, setClients] = useState<ClientRecord[]>([]);
   const [batches, setBatches] = useState<BatchRecord[]>([]);
   const [selectedBatchId, setSelectedBatchId] = useState<number | null>(() => {
@@ -195,6 +202,20 @@ export const App: React.FC = () => {
       loadAll();
     }
   }, [authStatus?.authenticated, loadAll]);
+
+  useEffect(() => {
+    if (!authStatus?.authenticated) {
+      setLabels({});
+      return;
+    }
+    const version = ++labelsVersion.current;
+    emailVerifications().then(data => {
+      if (version === labelsVersion.current) setLabels(data);
+    }).catch(() => {
+      if (version === labelsVersion.current) notify("Could not load email shields. Refresh to retry.", "error");
+    });
+    return () => { labelsVersion.current++; };
+  }, [authStatus?.authenticated, notify]);
 
   // Live check every 30s: auto-promote due Scheduled initial emails AND Scheduled follow-ups to Sent
   useEffect(() => {
@@ -342,6 +363,7 @@ export const App: React.FC = () => {
       icon: <Layers className="h-3.5 w-3.5" />,
       badge: batches.length,
     },
+    { id: "verified", label: "Verified Emails", icon: <ShieldCheck className="h-3.5 w-3.5" /> },
     { id: "email", label: "Create Email", icon: <Mail className="h-3.5 w-3.5" /> },
     {
       id: "linkedin",
@@ -464,7 +486,7 @@ export const App: React.FC = () => {
           </div>
 
           <div className="flex max-w-full items-center gap-2">
-            {/* 8-Tab Segmented Control (horizontally scrollable on small screens) */}
+            {/* Page navigation (horizontally scrollable on small screens) */}
             <nav
               aria-label="Primary pages"
               className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-2xl bg-slate-100 p-1 ring-1 ring-inset ring-slate-200/70"
@@ -476,7 +498,7 @@ export const App: React.FC = () => {
                     key={tab.id}
                     type="button"
                     onClick={() => setActivePage(tab.id)}
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition-all ${
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-1.5 py-1.5 text-xs font-medium transition-all ${
                       isActive
                         ? "bg-white text-slate-900 shadow-sm"
                         : "text-slate-600 hover:text-slate-900"
@@ -508,6 +530,7 @@ export const App: React.FC = () => {
       </header>
 
       {/* Main Content */}
+      <VerificationContext.Provider value={labels}>
       <main className="mx-auto max-w-[1440px] px-4 py-7 sm:px-6 lg:px-8">
         {activePage === "log" ? (
           <LogClientPage
@@ -556,6 +579,11 @@ export const App: React.FC = () => {
             onClientDeleted={handleClientDeleted}
             onNotify={notify}
           />
+        ) : activePage === "verified" ? (
+          <VerifiedEmailsPage onChange={data => {
+            labelsVersion.current++;
+            setLabels(data);
+          }} onNotify={notify} />
         ) : activePage === "linkedin" ? (
           <LinkedInPage
             clients={clients}
@@ -587,6 +615,7 @@ export const App: React.FC = () => {
           <CompanyProfilePage onNotify={notify} />
         )}
       </main>
+      </VerificationContext.Provider>
 
       {/* Reusable Create Batch Modal */}
       <CreateBatchModal

@@ -474,3 +474,17 @@ export function getCompanyCertificateUrl(download = false): string {
     ? "/api/company-profile/certificate?download=1"
     : "/api/company-profile/certificate";
 }
+
+export type VerificationStatus = "verified" | "unverified";
+export type VerificationMap = Record<string, VerificationStatus>;
+export type VerificationChanges = Partial<Record<VerificationStatus | "clear", string[]>>;
+
+export async function emailVerifications(changes?: VerificationChanges): Promise<VerificationMap> {
+  const res = await fetch("/api/email-verifications", changes && {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(changes),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}

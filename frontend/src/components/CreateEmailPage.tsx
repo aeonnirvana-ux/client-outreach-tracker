@@ -1,3 +1,4 @@
+import { EmailAddress, EmailInput } from "./EmailAddress";
 import React, { useMemo, useState } from "react";
 import {
   AlertCircle,
@@ -1046,18 +1047,18 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
                       <span className="text-slate-700">
                         <span className="font-semibold text-slate-400">To: </span>
-                        {client.client_email}
+                        <EmailAddress email={client.client_email} />
                       </span>
                       {client.cc_email && (
                         <span className="text-slate-600">
                           <span className="font-semibold text-slate-400">CC: </span>
-                          {client.cc_email}
+                          <EmailAddress email={client.cc_email} />
                         </span>
                       )}
                       {client.bcc_email && (
                         <span className="text-slate-600">
                           <span className="font-semibold text-slate-400">BCC: </span>
-                          {client.bcc_email}
+                          <EmailAddress email={client.bcc_email} />
                         </span>
                       )}
                     </div>
@@ -1372,7 +1373,7 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
                   <label className="label-apple">To</label>
-                  <input
+                  <EmailInput
                     type="email"
                     required
                     value={composeTo}
@@ -1382,7 +1383,7 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
                 </div>
                 <div>
                   <label className="label-apple">CC</label>
-                  <input
+                  <EmailInput
                     type="text"
                     value={composeCc}
                     onChange={(e) => setComposeCc(e.target.value)}
@@ -1392,7 +1393,7 @@ export const CreateEmailPage: React.FC<CreateEmailPageProps> = ({
                 </div>
                 <div>
                   <label className="label-apple">BCC</label>
-                  <input
+                  <EmailInput
                     type="text"
                     value={composeBcc}
                     onChange={(e) => setComposeBcc(e.target.value)}

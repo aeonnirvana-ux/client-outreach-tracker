@@ -1,3 +1,4 @@
+import { EmailAddress } from "./EmailAddress";
 import React, { useMemo, useRef, useState } from "react";
 import {
   Archive,
@@ -1001,19 +1002,19 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
                             href={`mailto:${client.client_email}`}
                             className="mt-0.5 block text-xs text-slate-400 hover:text-blue-600"
                           >
-                            {client.client_email}
+                            <EmailAddress email={client.client_email} />
                           </a>
                         )}
                         {(client.cc_email || client.bcc_email) && (
                           <div className="mt-0.5 flex flex-wrap gap-x-2 text-[10px] text-slate-400">
                             {client.cc_email && (
                               <span title={`CC: ${client.cc_email}`}>
-                                CC: {client.cc_email}
+                                CC: <EmailAddress email={client.cc_email} />
                               </span>
                             )}
                             {client.bcc_email && (
                               <span title={`BCC: ${client.bcc_email}`}>
-                                BCC: {client.bcc_email}
+                                BCC: <EmailAddress email={client.bcc_email} />
                               </span>
                             )}
                           </div>
@@ -1490,7 +1491,7 @@ export const MasterTablePage: React.FC<MasterTablePageProps> = ({
                     </span>
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-slate-400">
-                    {client.client_email && <span>{client.client_email}</span>}
+                    {client.client_email && <span><EmailAddress email={client.client_email} /></span>}
                     <span>Logged {formatShortDate(client.date_sent)}</span>
                     {client.notes && (
                       <span className="max-w-xs truncate">{client.notes}</span>

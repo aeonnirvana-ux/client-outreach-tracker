@@ -52,6 +52,14 @@ class DBWrapper:
             return cur
         return self.conn.execute(adapted, params)
 
+    def executemany(self, sql: str, rows: Sequence[Sequence[Any]]) -> None:
+        if rows:
+            cursor = self.conn.cursor()
+            try:
+                cursor.executemany(_adapt_sql(sql), rows)
+            finally:
+                cursor.close()
+
     def fetchone(self, sql: str, params: Sequence[Any] = ()) -> Optional[dict[str, Any]]:
         cur = self.execute(sql, params)
         row = cur.fetchone()
@@ -605,6 +613,12 @@ def init_db() -> None:
             _init_postgres_schema(db, now)
         else:
             _init_sqlite_schema(db, now)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS email_verifications (
+                email TEXT PRIMARY KEY,
+                status TEXT NOT NULL CHECK (status IN ('verified', 'unverified'))
+            )
+        """)
         _seed_defaults(db, now)
 
 

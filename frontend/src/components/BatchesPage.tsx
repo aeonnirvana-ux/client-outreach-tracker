@@ -1,3 +1,4 @@
+import { EmailAddress } from "./EmailAddress";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Archive,
@@ -592,7 +593,7 @@ export const BatchesPage: React.FC<BatchesPageProps> = ({
                           <span>{client.client_name}</span>
                           {client.client_email && (
                             <span className="text-slate-400">
-                              {client.client_email}
+                              <EmailAddress email={client.client_email} />
                             </span>
                           )}
                           <span className="text-slate-400">

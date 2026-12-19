@@ -1,3 +1,4 @@
+import { EmailInput } from "./EmailAddress";
 import React, { useEffect, useState } from "react";
 import {
   Briefcase,
@@ -332,7 +333,7 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
                     <label htmlFor="client-email" className="label-apple">
                       Main Email (To)
                     </label>
-                    <input
+                    <EmailInput
                       id="client-email"
                       type="email"
                       value={clientEmail}
@@ -369,7 +370,7 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
                         (optional, comma-separated)
                       </span>
                     </label>
-                    <input
+                    <EmailInput
                       id="cc-email"
                       type="text"
                       value={ccEmail}
@@ -386,7 +387,7 @@ export const LogClientPage: React.FC<LogClientPageProps> = ({
                         (optional, comma-separated)
                       </span>
                     </label>
-                    <input
+                    <EmailInput
                       id="bcc-email"
                       type="text"
                       value={bccEmail}

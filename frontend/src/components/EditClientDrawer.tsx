@@ -1,3 +1,4 @@
+import { EmailInput } from "./EmailAddress";
 import React, { useEffect, useState } from "react";
 import { CalendarClock, Linkedin, Mail, Save, X } from "lucide-react";
 import {
@@ -279,7 +280,7 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="label-apple">Main Email (To)</label>
-              <input
+              <EmailInput
                 type="email"
                 value={clientEmail}
                 onChange={(e) => setClientEmail(e.target.value)}
@@ -305,7 +306,7 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="label-apple">CC Email(s)</label>
-              <input
+              <EmailInput
                 type="text"
                 value={ccEmail}
                 onChange={(e) => setCcEmail(e.target.value)}
@@ -315,7 +316,7 @@ export const EditClientDrawer: React.FC<EditClientDrawerProps> = ({
             </div>
             <div>
               <label className="label-apple">BCC Email(s)</label>
-              <input
+              <EmailInput
                 type="text"
                 value={bccEmail}
                 onChange={(e) => setBccEmail(e.target.value)}

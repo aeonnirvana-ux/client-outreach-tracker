@@ -152,6 +152,12 @@ class ClientOut(BaseModel):
     updated_at: str
 
 
+class EmailVerificationUpdate(BaseModel):
+    verified: List[str] = Field(default_factory=list)
+    unverified: List[str] = Field(default_factory=list)
+    clear: List[str] = Field(default_factory=list)
+
+
 class BatchCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
 

@@ -1,3 +1,4 @@
+import { EmailInput } from "./EmailAddress";
 import React, { useEffect, useState } from "react";
 import { Save, Table2, X } from "lucide-react";
 import {
@@ -392,7 +393,7 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
                     </td>
 
                     <td className="border-r border-slate-200 px-2 py-1.5">
-                      <input
+                      <EmailInput
                         type="email"
                         value={row.client_email}
                         onChange={(e) =>
@@ -404,7 +405,7 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
                     </td>
 
                     <td className="border-r border-slate-200 px-2 py-1.5">
-                      <input
+                      <EmailInput
                         type="text"
                         value={row.cc_email}
                         onChange={(e) =>
@@ -416,7 +417,7 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
                     </td>
 
                     <td className="border-r border-slate-200 px-2 py-1.5">
-                      <input
+                      <EmailInput
                         type="text"
                         value={row.bcc_email}
                         onChange={(e) =>

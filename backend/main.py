@@ -60,6 +60,7 @@ from schemas import (
     ClientCreate,
     ClientOut,
     ClientUpdate,
+    EmailVerificationUpdate,
     GmailSyncPayload,
     VaultFolderLinkCreate,
     VaultFolderUpdate,
@@ -707,6 +708,38 @@ def apply_gmail_sync(
         db.commit()
 
     return {"ok": True, "synced_at": now, "summary": summary, **counts}
+
+
+@app.get("/api/email-verifications")
+def list_email_verifications() -> dict[str, str]:
+    with get_db() as db:
+        rows = db.fetchall("SELECT email, status FROM email_verifications")
+    return {row["email"]: row["status"] for row in rows}
+
+
+@app.patch("/api/email-verifications")
+def update_email_verifications(payload: EmailVerificationUpdate) -> dict[str, str]:
+    changes: dict[str, str] = {}
+    for status, emails in payload.model_dump().items():
+        for raw in emails:
+            email = raw.strip().lower()
+            if len(email) > 254 or not re.fullmatch(r"[^@,;<>\s]+@[^@,;<>\s.]+(?:\.[^@,;<>\s.]+)+", email):
+                raise HTTPException(422, f"Check the email address: {raw[:80]}")
+            if changes.setdefault(email, status) != status:
+                raise HTTPException(422, f"Choose only one status for {email}.")
+
+    with get_db() as db:
+        db.executemany(
+            """INSERT INTO email_verifications (email, status) VALUES (?, ?)
+               ON CONFLICT(email) DO UPDATE SET status = excluded.status""",
+            [(email, status) for email, status in changes.items() if status != "clear"],
+        )
+        db.executemany(
+            "DELETE FROM email_verifications WHERE email = ?",
+            [(email,) for email, status in changes.items() if status == "clear"],
+        )
+        db.commit()
+    return list_email_verifications()
 
 
 # ── Batches API ──────────────────────────────────────────────────────────────

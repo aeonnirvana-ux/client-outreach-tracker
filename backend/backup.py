@@ -16,6 +16,7 @@ MAX_CLOUD_BACKUPS = 30
 def build_backup_snapshot() -> Dict[str, Any]:
     now = datetime.now(timezone.utc).isoformat()
     with get_db() as db:
+        verifications = db.fetchall("SELECT email, status FROM email_verifications ORDER BY email")
         batches = db.fetchall("SELECT * FROM batches ORDER BY id ASC")
         clients = db.fetchall("SELECT * FROM clients ORDER BY id ASC")
         vault_links = db.fetchall("SELECT * FROM vault_links ORDER BY id ASC")
@@ -23,7 +24,8 @@ def build_backup_snapshot() -> Dict[str, Any]:
         vault_files = db.fetchall("SELECT * FROM vault_files ORDER BY id ASC")
 
     return {
-        "schema_version": 2,
+        "schema_version": 3,
+        "email_verifications": verifications,
         "engine": "postgresql" if USE_POSTGRES else "sqlite",
         "backed_up_at": now,
         "counts": {

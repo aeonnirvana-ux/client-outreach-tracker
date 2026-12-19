@@ -1,3 +1,4 @@
+import { EmailAddress } from "./EmailAddress";
 import React, { useMemo, useState } from "react";
 import {
   Archive,
@@ -208,7 +209,7 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-400">
-                    {client.client_email && <span>{client.client_email}</span>}
+                    {client.client_email && <span><EmailAddress email={client.client_email} /></span>}
                     {client.linkedin_url && (
                       <a
                         href={client.linkedin_url}

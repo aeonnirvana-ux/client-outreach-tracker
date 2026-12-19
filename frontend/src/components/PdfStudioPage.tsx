@@ -1,3 +1,4 @@
+import { EmailInput } from "./EmailAddress";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import html2canvas from "html2canvas";
 import { jsPDF } from "jspdf";
@@ -789,7 +790,7 @@ export const PdfStudioPage: React.FC<PdfStudioPageProps> = ({
               </div>
               <div>
                 <label className="label-apple">Client Email</label>
-                <input
+                <EmailInput
                   type="email"
                   value={clientEmail}
                   onChange={(e) => setClientEmail(e.target.value)}
